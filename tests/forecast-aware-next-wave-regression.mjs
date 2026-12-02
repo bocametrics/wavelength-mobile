@@ -4,6 +4,10 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
+// These forecast fixtures use local civil times for a Florida location.
+// Keep those times independent of the test runner's default time zone.
+process.env.TZ = 'America/New_York';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const builds = [
   ['mobile', path.resolve(here, '../index.html')],
