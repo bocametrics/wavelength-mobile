@@ -13,7 +13,7 @@ let browser;
     args:['--no-sandbox', '--disable-gpu'],
   });
   const errors = [];
-  for (const width of [393, 390, 375, 360]) {
+  for (const width of [393, 390, 375, 360, 320]) {
     const page = await browser.newPage();
     page.on('pageerror', error => errors.push(`${width}: ${error.message}`));
     page.on('console', message => { if (message.type() === 'error') errors.push(`${width}: ${message.text()}`); });
@@ -27,12 +27,16 @@ let browser;
       const range = document.createRange();
       range.selectNodeContents(date);
       const logo = document.querySelector('.logo').getBoundingClientRect();
+      const art = document.querySelector('.logo-art').getBoundingClientRect();
       const dateRect = document.querySelector('.date-display').getBoundingClientRect();
       return {
         text:date.textContent,
         dateLines:range.getClientRects().length,
         taglineDisplay:getComputedStyle(document.querySelector('.logo-sub')).display,
         gap:dateRect.left - logo.right,
+        stackedGap:dateRect.top - logo.bottom,
+        artWidth:art.width,
+        artHeight:art.height,
         scrollWidth:document.documentElement.scrollWidth,
         viewport:window.innerWidth,
       };
@@ -40,11 +44,12 @@ let browser;
     assert.equal(geometry.text, 'Wednesday, September 30', `${width}px keeps the full date`);
     assert.equal(geometry.dateLines, 1, `${width}px keeps the longest date on one line`);
     assert.equal(geometry.taglineDisplay, 'none', `${width}px hides only the secondary tagline`);
-    assert.ok(geometry.gap >= 0, `${width}px keeps the logo and date from overlapping`);
+    assert.ok(geometry.gap >= 12 || geometry.stackedGap >= 8, `${width}px leaves breathing room between the lockup and date (got ${geometry.gap}px horizontal / ${geometry.stackedGap}px vertical)`);
+    assert.ok(geometry.artWidth >= 90 && geometry.artHeight >= 17, `${width}px keeps the lockup legible`);
     assert.ok(geometry.scrollWidth <= geometry.viewport, `${width}px has no horizontal overflow`);
-    if (width === 360) await page.screenshot({ path:SHOT, fullPage:false });
+    if (width === 320) await page.screenshot({ path:SHOT, fullPage:false });
     await page.close();
   }
   assert.deepEqual(errors, []);
-  console.log(`narrow header 393/390/375/360px ${THEME} Edge flow passed`);
+  console.log(`narrow header 393/390/375/360/320px ${THEME} flow passed`);
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => { if (browser) await browser.close(); });

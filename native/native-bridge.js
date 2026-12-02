@@ -16,7 +16,8 @@ window.WavelengthNative = {
   notifications: isNative ? {
     checkPermissions: () => LocalNotifications.checkPermissions(),
     requestPermissions: () => LocalNotifications.requestPermissions(),
-    schedule: options => LocalNotifications.schedule(options),
+    schedule: options => LocalNotifications.schedule({ ...options, noPrompt:true }),
+    getPending: () => LocalNotifications.getPending(),
     cancel: options => LocalNotifications.cancel(options),
     addActionListener: callback => LocalNotifications.addListener('localNotificationActionPerformed', callback),
   } : null,

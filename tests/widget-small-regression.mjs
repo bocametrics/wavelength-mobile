@@ -29,8 +29,8 @@ assert.match(widgetSource, /progress\.completed\s*>=\s*0/);
 assert.match(widgetSource, /progress\.completed\s*<=\s*progress\.total/);
 assert.match(widgetSource, /data\.count\s*<=\s*maximumSnapshotBytes/);
 
-assert.match(widgetSource, /Timeline\(entries:\s*\[currentEntry,\s*expiryEntry\]/,
-  'timeline must include a fail-closed entry at local-midnight expiry');
+assert.match(widgetSource, /Timeline\(entries:\s*\[currentEntry\]\s*\+\s*recommendationEntries\s*\+\s*\[expiryEntry\]/,
+  'timeline includes a fail-closed entry at local-midnight expiry');
 assert.match(widgetSource, /expiryEntry\s*=.*date:\s*snapshot\.expiresAt/s);
 assert.match(widgetSource, /supportedFamilies\(\[\.systemSmall,\s*\.systemMedium\]\)/,
   'the final supported family set must preserve systemSmall and systemMedium');
@@ -71,8 +71,8 @@ assert.match(progressView, /Circle\(\)[\s\S]*?lineWidth:\s*9[\s\S]*?Circle\(\)[\
   'the typography-first refinement must preserve the accepted progress-ring geometry');
 assert.match(widgetSource, /progress\.total\s*==\s*1\s*\?\s*"habit"\s*:\s*"habits"/,
   'VoiceOver progress copy must use singular and plural habit grammar');
-assert.match(widgetSource, /Open Wavelength/,
-  'missing or invalid data must render an honest recovery state');
+assert.match(widgetSource, /Text\("Progress unavailable"\)/,
+  'missing or invalid progress has a quiet, non-actionable label');
 assert.doesNotMatch(widgetSource, /\bButton\s*\(|\bToggle\s*\(|AppIntent/,
   'Phase 2 remains read-only');
 

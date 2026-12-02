@@ -25,6 +25,17 @@ function collectErrors(page) {
   const page = await browser.newPage();
   await page.setViewport({ width:390, height:844, deviceScaleFactor:3, isMobile:true, hasTouch:true });
   const runtimeErrors = collectErrors(page);
+  await page.emulateTimezone('America/New_York');
+  await page.evaluateOnNewDocument(() => {
+    // Explicitly synthetic provider fixtures, never live environmental evidence.
+    const RealDate = Date;
+    const clock = new RealDate('2026-10-25T12:00:00-04:00').getTime();
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    };
+  });
+
 
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(navigator, 'geolocation', {
@@ -43,13 +54,13 @@ function collectErrors(page) {
         const uv = quiet ? 1 : 7;
         const feel = quiet ? 72 : 96;
         return new Response(JSON.stringify({
-          current:{ apparent_temperature:feel, uv_index:uv },
-          daily:{ sunrise:['2026-08-30T06:58'], sunset:['2026-08-30T19:42'] },
+          current:{ time:'2026-10-25T12:00', apparent_temperature:feel, uv_index:uv, is_day:1 },
+          daily:{ time:['2026-10-25'], sunrise:['2026-10-25T06:58'], sunset:['2026-10-25T19:42'] },
           timezone:'America/New_York',
         }), { status:200, headers:{ 'Content-Type':'application/json' } });
       }
       if (url.includes('air-quality-api.open-meteo.com')) {
-        return new Response(JSON.stringify({ current:{ us_aqi:43 } }), {
+        return new Response(JSON.stringify({ timezone:'America/New_York', current:{ time:'2026-10-25T12:00', us_aqi:43 } }), {
           status:200,
           headers:{ 'Content-Type':'application/json' },
         });
@@ -66,11 +77,7 @@ function collectErrors(page) {
   await page.evaluate(() => {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
-    rhythmWeatherData = {
-      ...rhythmWeatherData,
-      weatherObservedAt:now.getTime(),
-      aqiObservedAt:now.getTime(),
-    };
+    if (!rhythmWeatherData.authoredCueSources?.uv) throw new Error('synthetic UV observation did not ingest');
     clearInsightDate(insightHistory, now);
     saveInsightHistory(now);
     renderHabits(now);
@@ -185,7 +192,7 @@ function collectErrors(page) {
         return {
           ok:true,
           json:async () => ({
-            current:{ us_aqi:31 },
+            current:{ time:`${day}T16:07`, us_aqi:31 },
             hourly:{ time:hourlyTimes, us_aqi:[31,31,31,31] },
             timezone,
           }),
@@ -195,7 +202,7 @@ function collectErrors(page) {
         return {
           ok:true,
           json:async () => ({
-            current:{ apparent_temperature:84, uv_index:1, is_day:1 },
+            current:{ time:`${day}T16:07`, apparent_temperature:84, uv_index:1, is_day:1 },
             hourly:{
               time:hourlyTimes,
               apparent_temperature:[84,84,84,84],
@@ -203,7 +210,7 @@ function collectErrors(page) {
               is_day:[1,1,1,1],
               precipitation_probability:[80,80,30,30],
             },
-            daily:{ sunrise:[`${day}T06:58`], sunset:[`${day}T20:00`] },
+            daily:{ time:[day], sunrise:[`${day}T06:58`], sunset:[`${day}T20:00`] },
             timezone,
           }),
         };
@@ -349,7 +356,7 @@ function collectErrors(page) {
     { viewed:false, completed:false },
     { viewed:true, completed:true },
   ], 'view and completion attribution applies only to the latest forecast episode');
-  assert.equal(forecastEpisode.backupVersion, 11);
+  assert.equal(forecastEpisode.backupVersion, 12);
   assert.equal(forecastEpisode.insightVersion, 2);
   assert.equal(forecastEpisode.hasForbiddenEvidenceKey, false,
     'schema-v2 evidence omits coordinates and the full hourly forecast timeline');
@@ -385,7 +392,7 @@ function collectErrors(page) {
     conditionHidden:true,
     adaptiveHidden:true,
     learningHidden:false,
-    learningText:'≈ Learning your rhythm Wavelength is learning how your habits respond to weather, air quality, and light. After 10 days with the same condition, a pattern begins to appear. 0 of 10 matching days toward your first pattern',
+    learningText:'≈ Learning your rhythm Favorable is learning how your habits respond to weather, air quality, and light. After 10 days with the same condition, a pattern begins to appear. 0 of 10 matching days toward your first pattern',
   });
   await page.screenshot({ path:path.join(SHOT_DIR, 'wavelength-navigation-insights-learning.png'), fullPage:true });
 
@@ -470,18 +477,18 @@ function collectErrors(page) {
   }));
   assert.deepEqual(reports.condition, {
     eyebrow:'Sun-wise',
-    title:'You marked “Sun protection before outdoor time” complete on 8 of 10 days when UV conditions shaped your Next Wave.',
+    title:'You marked “Sun protection before outdoor time” complete on 8 of 10 days when UV conditions shaped your Next Up suggestion.',
     detail:'Observed in your history · Based on 10 past days with UV conditions',
   });
-  assert.equal(reports.waves.eyebrow, 'Waves ridden');
-  assert.equal(reports.waves.title, 'You followed through on 8 days when conditions shaped your Next Wave.');
+  assert.equal(reports.waves.eyebrow, 'Follow-through');
+  assert.equal(reports.waves.title, 'You followed through on 8 days when conditions shaped your Next Up suggestion.');
   assert.match(reports.waves.detail, /^9 suggested habits completed in the last 30 days\. Most recently on [A-Z][a-z]{2} \d{1,2}: “Sun protection before outdoor time” and “Drink water”\.$/);
   assert.equal(reports.learningHidden, false);
   assert.match(reports.learningText, /1 of 10 matching days toward another pattern$/);
   assert.doesNotMatch(reports.learningText, /10 of 10|\bcues?\b/i);
   assert.equal(reports.forecastCount, 10,
     'valid forecast episodes coexist without changing the 8-of-10 observed condition report');
-  assert.equal(reports.backup.version, 11);
+  assert.equal(reports.backup.version, 12);
   assert.equal(reports.backup.insightHistory.version, 2);
   assert.equal(reports.width.document, reports.width.viewport);
   assert.doesNotMatch(JSON.stringify(reports.backup.insightHistory), /latitude|longitude|\blat\b|\blon\b/i);

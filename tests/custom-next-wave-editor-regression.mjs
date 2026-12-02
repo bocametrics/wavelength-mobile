@@ -19,15 +19,15 @@ for(const [label,relative] of builds){
  const source=fs.readFileSync(path.resolve(here,relative),'utf8');
  const render=extractFunction(source,'renderHabitEditorForm');
  assert.match(render,/eh-custom-preferred-time/,`${label}: explicit consent editor includes independent custom Preferred time authoring`);
- assert.match(render,/eh-next-wave-enabled/,`${label}: actual custom renderer needs explicit Include in Next Wave switch`);
- assert.match(render,/Include in Next Wave/,`${label}: consent uses approved explicit benefit label`);
+ assert.match(render,/eh-next-wave-enabled/,`${label}: actual custom renderer needs explicit Include in suggestions switch`);
+ assert.match(render,/Include in suggestions/,`${label}: consent uses approved explicit benefit label`);
  assert.match(render,/eh-setting/,`${label}: actual custom renderer needs separate Setting select`);
  const getter=extractFunction(source,'getCustomNextWaveDraftFromEditor');
  assert.match(getter,/eh-next-wave-enabled[\s\S]*checked|checked[\s\S]*eh-next-wave-enabled/,`${label}: consent reads actual boolean checked state, not string value`);
  assert.match(getter,/eh-setting/,`${label}: authoring reads setting separately`);
  for(const [name,keys] of [
-  ['saveNewCustomHabit',['HABIT_CATALOG_KEY','CATEGORY_STATE_KEY','ORDER_KEY','CUSTOM_NEXT_WAVE_KEY','STORAGE_KEY','INSIGHT_STORAGE_KEY']],
-  ['saveExistingCustomHabit',['HABIT_CATALOG_KEY','CATEGORY_STATE_KEY','CUSTOM_NEXT_WAVE_KEY','STORAGE_KEY','INSIGHT_STORAGE_KEY']],
+  ['saveNewCustomHabit',['HABIT_CATALOG_KEY','CATEGORY_STATE_KEY','ORDER_KEY','CUSTOM_NEXT_WAVE_KEY','STORAGE_KEY','INSIGHT_STORAGE_KEY','RECOMMENDATION_CONFIG_KEY']],
+  ['saveExistingCustomHabit',['HABIT_CATALOG_KEY','CATEGORY_STATE_KEY','CUSTOM_NEXT_WAVE_KEY','STORAGE_KEY','INSIGHT_STORAGE_KEY','RECOMMENDATION_CONFIG_KEY']],
  ]){
   const body=extractFunction(source,name),commit=body.indexOf('commitStorageSnapshot(');assert.ok(commit>=0);
   const snapshot=body.slice(commit,body.indexOf('\n  });',commit)+6);

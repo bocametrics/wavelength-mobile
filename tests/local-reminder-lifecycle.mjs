@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const source=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const fn=name=>{const i=source.indexOf('function '+name+'(');assert.ok(i>=0,'local-clock lifecycle seam '+name+' exists');return source.slice(i,source.indexOf('\n}',i)+2)};
+let zone='America/New_York',offset=240,day='2026-06-15',abort=0,reloads=0,renders=0,dateTimers=0,contextTimers=0,syncs=0,removed=0,clears=0;
+const box={Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:zone})})},dateKey:()=>day,localStorage:{removeItem:()=>removed++},LOC_CACHE_KEY:'loc',clearTimeout:()=>clears++,setTimeout:()=>7,Date,document:{visibilityState:'visible'},queueNativeNotificationSync:()=>syncs++,reloadHabits:()=>reloads++,updateDateDisplay:()=>{},renderHabits:()=>renders++,renderInsights:()=>renders++,scheduleNextDateRollover:()=>dateTimers++,scheduleNextWaveContextRefresh:()=>contextTimers++};vm.createContext(box);
+vm.runInContext(`let lastLocalClockSignature=null,lastRenderedDateKey='2026-06-15',rhythmWeatherController={abort(){abortSpy()}},rhythmWeatherData={old:true},rhythmWeatherGeneration=3,rhythmWeatherReadyGeneration=3,rhythmWeatherRefreshPromise={},environmentLifecycleRefreshAt=100,nextWaveFocusCue={},recentNextWaveProgressCue={},nextWaveProgressCueTimer=2,recentCompletionCue={},completionCueTimer=3;`,Object.assign(box,{abortSpy:()=>abort++}));
+vm.runInContext(['getLocalClockSignature','refreshForDateRollover','reconcileLocalClock'].map(fn).join('\n'),box);
+const now={getTimezoneOffset:()=>offset};box.now=now;
+// Establish initial stamp; then same-date travel must invalidate a fresh cache.
+vm.runInContext('reconcileLocalClock(now)',box);const initial=reloads;zone='America/Los_Angeles';offset=420;vm.runInContext('reconcileLocalClock(now)',box);assert.equal(reloads,initial+1);assert.ok(abort>0);assert.ok(removed>0);assert.equal(vm.runInContext('rhythmWeatherData',box),null);assert.equal(vm.runInContext('rhythmWeatherRefreshPromise',box),null);assert.equal(vm.runInContext('rhythmWeatherReadyGeneration',box),-1);assert.equal(vm.runInContext('recentCompletionCue',box),null);
+const before=reloads;offset=480;vm.runInContext('reconcileLocalClock(now)',box);assert.equal(reloads,before+1,'offset-only DST invalidates');day='2026-06-16';vm.runInContext('reconcileLocalClock(now)',box);assert.equal(reloads,before+2,'new local date');vm.runInContext('reconcileLocalClock(now,true)',box);assert.equal(reloads,before+3,'native significant-clock forces invalidate');assert.equal(dateTimers,5);assert.equal(contextTimers,5);assert.equal(syncs,5);
+assert.match(source,/wavelengthNativeTimeChange/);assert.match(source,/setInterval\([\s\S]*?reconcileLocalClock[\s\S]*?60000/);assert.match(source,/activeLocalClockSignature !== getLocalClockSignature\(new Date\(\)\)/,'inflight response checked against local clock');
+console.log('Actual-source same-date zone/offset/day/native-clock invalidation, timers/cache/generation/cues PASS');

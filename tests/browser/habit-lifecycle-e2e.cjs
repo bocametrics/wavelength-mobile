@@ -117,9 +117,14 @@ async function shot(name, scrollSelector) {
   evidence.screenshots.push({ name, file, sha256:sha256(fs.readFileSync(file)), width:390, height:844, scroll:await page.evaluate(() => ({ x:scrollX, y:scrollY })), settled:true }); persist();
   check(`${name}: no horizontal overflow`, layout.width <= layout.viewport);
 }
+async function respondDiscard(accept, label='Dirty draft dialog exact copy') {
+  await page.waitForSelector('#habitDiscardDialog[open]');
+  check(label, await page.$eval('#habitDiscardHeading',n=>n.textContent), 'Leave without saving?');
+  check('Dirty draft dialog safe default focus',await page.evaluate(()=>document.activeElement.id),'habitDiscardKeep');
+  await click(accept ? '#habitDiscardConfirm' : '#habitDiscardKeep');
+}
 async function confirmLeave(selector, accept) {
-  const dialog = new Promise(resolve => page.once('dialog', async d => { const message=d.message(); await (accept ? d.accept() : d.dismiss()); resolve(message); }));
-  await click(selector); check('Dirty draft confirm exact copy', await dialog, 'Discard unsaved changes?');
+  await click(selector); await respondDiscard(accept);
 }
 async function create(name, cat='hygiene', measured=false) {
   await category(cat); await click(homeAction('create')); await view('habitEditorView');
@@ -274,7 +279,9 @@ async function archive(id, screenshot=false) {
         const bridge=window.WavelengthNative, settings=nativeNotificationSettings, catalog=habitCatalogState;
         const catalogBytes=localStorage.getItem(HABIT_CATALOG_KEY);
         const idsBefore=localStorage.getItem(NATIVE_NOTIFICATION_IDS_KEY); const published=[],scheduled=[],cancelled=[];let permissions=0;
-        window.WavelengthNative={isNative:true,widgets:{publish:async s=>{published.push(s);}},notifications:{checkPermissions:async()=>{permissions++;return {display:'granted'};},schedule:async r=>{scheduled.push(r);},cancel:async r=>{cancelled.push(r);}}};
+        const pending=new Map([[42,{id:42,title:'Unrelated reminder'}]]), readbacks=[];
+        const copy=value=>JSON.parse(JSON.stringify(value));
+        window.WavelengthNative={isNative:true,widgets:{publish:async s=>{published.push(s);}},notifications:{checkPermissions:async()=>{permissions++;return {display:'granted'};},getPending:async()=>{const notifications=copy([...pending.values()]);readbacks.push(notifications);return {notifications};},schedule:async r=>{scheduled.push(copy(r));for(const row of r.notifications)pending.set(row.id,copy(row));},cancel:async r=>{cancelled.push(copy(r));for(const row of r.notifications)pending.delete(row.id);}}};
         nativeNotificationSettings={enabled:true,time:'11:00'};
         try {
           renderHabits(new Date()); await syncNativeNotifications(new Date());
@@ -283,7 +290,7 @@ async function archive(id, screenshot=false) {
           for(const h of ALL_HABITS) habitCatalogState=setHabitActiveOnDate(habitCatalogState,h.id,false,dateKey(new Date()),ALL_HABITS);
           localStorage.setItem(HABIT_CATALOG_KEY,JSON.stringify(habitCatalogState));
           reloadHabits(); renderHabits(new Date()); await syncNativeNotifications(new Date());
-          return {active,empty:{count:document.getElementById('doneCount').textContent,next:document.getElementById('nextWaveAction').dataset.habitId,snapshot:published.at(-1),scheduledCalls:scheduled.length,permissions,cancelled},publishCalls:published.length};
+          return {active,empty:{count:document.getElementById('doneCount').textContent,next:document.getElementById('nextWaveAction').dataset.habitId,snapshot:published.at(-1),scheduledCalls:scheduled.length,permissions,cancelled,pending:copy([...pending.values()]),storedIds:JSON.parse(localStorage.getItem(NATIVE_NOTIFICATION_IDS_KEY)),readbacks},publishCalls:published.length};
         } finally {
           window.WavelengthNative=bridge;nativeNotificationSettings=settings;habitCatalogState=catalog;
           if(catalogBytes===null)localStorage.removeItem(HABIT_CATALOG_KEY);else localStorage.setItem(HABIT_CATALOG_KEY,catalogBytes);
@@ -302,6 +309,11 @@ async function archive(id, screenshot=false) {
       check('Generic reminder payload has no habit IDs',calls.active.scheduled[0].notifications.every(n=>n.extra.route==='home'&&!Object.hasOwn(n.extra,'habitId')));
       check('All-archived counts empty',calls.empty.count,'0/0'); check('All-archived Next Wave has no habit ID',calls.empty.next,'');
       check('All-archived actual widget publishes no habits',calls.empty.snapshot.habits,[]); check('All-archived no new scheduling',calls.empty.scheduledCalls,1); check('Prior scheduled notifications actually cancelled',calls.empty.cancelled.length,1);
+      check('Cancellation targets exactly previously scheduled owned IDs',calls.empty.cancelled[0].notifications.map(n=>n.id).sort(),calls.active.scheduled[0].notifications.map(n=>n.id).sort());
+      check('Unrelated pending notification survives archive cancellation',calls.empty.pending,[{id:42,title:'Unrelated reminder'}]);
+      check('All-archived owned ID metadata is empty after readback',calls.empty.storedIds,[]);
+      check('Stateful pending readbacks include scheduled payload',calls.empty.readbacks.some(rows=>calls.active.scheduled[0].notifications.every(n=>rows.some(r=>JSON.stringify(r)===JSON.stringify(n)))));
+      check('Every reminder uses local calendar one-shot schedule',calls.active.scheduled[0].notifications.every(n=>n.schedule.repeats===false&&!Object.hasOwn(n.schedule,'at')&&n.schedule.on.hour===11&&n.schedule.on.minute===0&&n.schedule.on.second===0&&['year','month','day'].every(k=>Number.isInteger(n.schedule.on[k]))));
       current.nativeCalls=calls;
     });
     await scenario(8,'Restore active category and archived-category reassignment with atomic rollback',async()=>{
@@ -372,27 +384,23 @@ async function archive(id, screenshot=false) {
       await click(homeAction('archived'));await view('archivedHabitsView');await page.goBack();await home();await page.goForward();await view('archivedHabitsView');check('Browser Forward restores archive route',await page.evaluate(()=>history.state[MANAGEMENT_HISTORY_KEY].viewId),'archivedHabitsView');
       await page.keyboard.press('Escape');await home();check('Escape closes clean archive view',await page.evaluate(()=>document.documentElement.dataset.managementOpen!=='true'));
       await click(homeAction('create'));await view('habitEditorView');await type('#habitNameInput','Unsaved draft');await confirmLeave('#habitEditorBack',false);check('Dismiss dirty create retains typed draft',await page.$eval('#habitNameInput',n=>n.value),'Unsaved draft');
-      const backCancel=new Promise(resolve=>page.once('dialog',async d=>{const text=d.message();await d.dismiss();resolve(text);}));
-      await page.goBack();check('Browser Back dirty create prompts',await backCancel,'Discard unsaved changes?');
+      await page.goBack();await respondDiscard(false,'Browser Back dirty create prompts');
       await page.waitForFunction(()=>history.state?.[MANAGEMENT_HISTORY_KEY]?.viewId==='habitEditorView'&&!suppressNextManagementPop);
       check('Browser Back cancellation restores editor route/draft',await page.$eval('#habitNameInput',n=>n.value),'Unsaved draft');
       await confirmLeave('#habitEditorBack',true);await home();check('Discard create has no stored definition',await page.evaluate(()=>ALL_HABITS.some(h=>h.text==='Unsaved draft')),false);
       await click(homeAction('create'));await view('habitEditorView');await type('#habitNameInput','Escape unsaved create');
-      const createEscapeCancel=new Promise(resolve=>page.once('dialog',async d=>{await d.dismiss();resolve(d.message());}));
-      await page.keyboard.press('Escape');check('Create Escape cancellation prompts',await createEscapeCancel,'Discard unsaved changes?');
+      await page.keyboard.press('Escape');await respondDiscard(false,'Create Escape cancellation prompts');
       check('Create Escape cancellation retains typed draft',await page.$eval('#habitNameInput',n=>n.value),'Escape unsaved create');
-      const createEscapeAccept=new Promise(resolve=>page.once('dialog',async d=>{await d.accept();resolve(d.message());}));
-      await page.keyboard.press('Escape');check('Create Escape acceptance prompts',await createEscapeAccept,'Discard unsaved changes?');await home();
+      await page.keyboard.press('Escape');await respondDiscard(true,'Create Escape acceptance prompts');await home();
       check('Create Escape discard never persists identity',await page.evaluate(()=>ALL_HABITS.some(h=>h.text==='Escape unsaved create')),false);
       await click('#manageBtn');await view('manageCategoryView');await editor('daylight');await type('.eh-note','Unsaved edit');await confirmLeave('#habitEditorBack',false);check('Dismiss dirty edit retains draft',await page.$eval('.eh-note',n=>n.value),'Unsaved edit');
-      const editBackCancel=new Promise(resolve=>page.once('dialog',async d=>{await d.dismiss();resolve(d.message());}));
-      await page.goBack();check('Dirty edit browser Back cancellation prompts',await editBackCancel,'Discard unsaved changes?');
+      await page.goBack();await respondDiscard(false,'Dirty edit browser Back cancellation prompts');
       await page.waitForFunction(()=>history.state?.[MANAGEMENT_HISTORY_KEY]?.viewId==='habitEditorView'&&!suppressNextManagementPop);
       check('Dirty edit browser Back cancellation retains typed draft',await page.$eval('.eh-note',n=>n.value),'Unsaved edit');
       await click('#habitEditorArchive');await click('#habitArchiveCancel');
       check('Dirty edit archive cancellation retains draft',await page.$eval('.eh-note',n=>n.value),'Unsaved edit');
       check('Dirty edit archive cancellation retains active identity',await page.evaluate(()=>HABITS.some(h=>h.id==='daylight')));
-      const dialog=new Promise(resolve=>page.once('dialog',async d=>{const text=d.message();await d.accept();resolve(text);}));await page.keyboard.press('Escape');check('Escape dirty edit prompts',await dialog,'Discard unsaved changes?');await view('manageCategoryView');check('Discard edit does not persist',await page.evaluate(()=>ALL_HABITS.find(h=>h.id==='daylight').note==='Unsaved edit'),false);
+      await page.keyboard.press('Escape');await respondDiscard(true,'Escape dirty edit prompts');await view('manageCategoryView');check('Discard edit does not persist',await page.evaluate(()=>ALL_HABITS.find(h=>h.id==='daylight').note==='Unsaved edit'),false);
       await click(manageAction('archived'));await view('archivedHabitsView');await click('#viewAllArchivedHabits');await click('#archivedHabitsBack');await view('manageCategoryView');await page.waitForFunction(()=>document.activeElement?.dataset.habitLifecycleAction==='archived');check('Manage cross-scope Back focus fallback',await page.evaluate(()=>document.activeElement.dataset.categoryId),'morning');
     });
     await scenario(11,'390px layout, lifecycle target size, keyboard outline, blended AA copy contrast',async()=>{

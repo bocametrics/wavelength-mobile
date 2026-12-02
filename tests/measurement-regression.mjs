@@ -10,6 +10,75 @@ const builds = [
   ['desktop', path.resolve(here, 'fixtures/friday_app_2026-07-12.html')],
 ];
 
+async function assertStaleEnvironmentalResponses(html, label) {
+  for (const change of ['generation','day','zone','offset']) {
+    let day='2026-08-30', zone='America/New_York', offset=240, release, fetches=0, updates=0;
+    const box={Date:class extends Date{getTimezoneOffset(){return offset;}},
+      Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:zone})})}, dateKey:()=>day,
+      AbortController, ENVIRONMENT_REQUEST_TIMEOUT_MS:1000, setTimeout:()=>1,clearTimeout:()=>{},
+      getLocation:()=>new Promise(resolve=>release=resolve), fetch:()=>{fetches++;throw Error('stale request reached fetch');},
+      refreshRhythmAnchorLabels:()=>{},renderNextWave:()=>{},updateRhythmAnchors:()=>updates++};
+    vm.createContext(box);
+    vm.runInContext(`let rhythmWeatherRefreshPromise=null,rhythmWeatherGeneration=1,rhythmWeatherReadyGeneration=1,rhythmWeatherController=null;\n`+
+      ['getLocalClockSignature','renderInsights'].map(n=>extractFunction(html,n)).join('\n'),box);
+    const pending=vm.runInContext('renderInsights(new Date())',box);
+    if(change==='generation')vm.runInContext('rhythmWeatherGeneration++',box);
+    else if(change==='day')day='2026-08-31';else if(change==='zone')zone='America/Chicago';else offset=300;
+    release({lat:0,lon:0});await pending;
+    assert.equal(fetches,0,`${label}: ${change} discards stale response before requests`);
+    assert.equal(updates,0,`${label}: ${change} never publishes stale channels`);
+    assert.equal(vm.runInContext('rhythmWeatherReadyGeneration',box),-1);
+  }
+}
+
+function assertClockReconciliation(html, label, events = false) {
+  let day='2026-08-30', zone='America/New_York', offset=240;
+  const calls=[], handlers={};
+  const box={Date:class extends Date { getTimezoneOffset(){return offset;} }, Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:zone})})},
+    dateKey:()=>day, LOC_CACHE_KEY:'loc', localStorage:{removeItem:key=>calls.push(`cache:${key}`)},
+    clearTimeout:id=>calls.push(`clear:${id}`),
+    queueNativeNotificationSync:()=>calls.push('sync'),
+    reloadHabits:()=>calls.push('reload'), updateDateDisplay:()=>calls.push('date'),
+    renderHabits:()=>calls.push('habits'), renderInsights:()=>calls.push('insights'),
+    scheduleNextDateRollover:()=>calls.push('dateTimer'), scheduleNextWaveContextRefresh:()=>calls.push('contextTimer'),
+    document:{visibilityState:'visible',addEventListener:(n,f)=>handlers[n]=f}, window:{addEventListener:(n,f)=>handlers[n]=f},
+    shouldRefreshEnvironmentalData:()=>false, renderNextWave:()=>calls.push('next'),
+    abortSpy:()=>calls.push('abort'), now:{getTimezoneOffset:()=>offset}};
+  vm.createContext(box);
+  vm.runInContext(['getLocalClockSignature','refreshForDateRollover','reconcileLocalClock'].map(n=>extractFunction(html,n)).join('\n')+`
+    let lastRenderedDateKey='2026-08-30', lastLocalClockSignature=getLocalClockSignature(now);
+    let rhythmWeatherController, rhythmWeatherData, rhythmWeatherGeneration=4, rhythmWeatherReadyGeneration,
+    rhythmWeatherRefreshPromise, environmentLifecycleRefreshAt, nextWaveFocusCue, recentNextWaveProgressCue,
+    recentCompletionCue, nextWaveProgressCueTimer, completionCueTimer;
+    function seed(){rhythmWeatherController={abort:abortSpy};rhythmWeatherData={uv:5,aqi:4,feel:80};
+      rhythmWeatherReadyGeneration=4;rhythmWeatherRefreshPromise={};environmentLifecycleRefreshAt=99;
+      nextWaveFocusCue={};recentNextWaveProgressCue={};recentCompletionCue={};nextWaveProgressCueTimer=7;completionCueTimer=8;}
+    seed();`,box);
+  if(events) for(const [target,event] of [['document','visibilitychange'],['window','pageshow']]) {
+    const start=html.lastIndexOf(`${target}.addEventListener('${event}'`);
+    assert.ok(start>=0, `${label}: ${event} exists`);
+    const end=html.indexOf('\n  });',start);
+    assert.ok(end>start);
+    vm.runInContext(html.slice(start,end+7),box);
+  }
+  for(const change of ['day','zone','offset']) {
+    vm.runInContext('seed()',box); calls.length=0;
+    const generation=vm.runInContext('rhythmWeatherGeneration',box);
+    if(change==='day')day='2026-08-31';else if(change==='zone')zone='America/Chicago';else offset=300;
+    if(events) handlers[change==='zone'?'pageshow':'visibilitychange']();
+    else assert.equal(vm.runInContext('reconcileLocalClock(now)',box),true);
+    assert.deepEqual(calls.filter(x=>['abort','reload','date','habits','insights','sync','dateTimer','contextTimer'].includes(x)),
+      ['abort','reload','date','habits','insights','sync','dateTimer','contextTimer'],`${label}: ${change} invalidates then rebuilds`);
+    assert.equal(vm.runInContext('rhythmWeatherGeneration',box),generation+1);
+    assert.equal(vm.runInContext('rhythmWeatherReadyGeneration',box),-1);
+    assert.equal(vm.runInContext('environmentLifecycleRefreshAt',box),0);
+    for(const name of ['rhythmWeatherController','rhythmWeatherData','rhythmWeatherRefreshPromise','nextWaveFocusCue','recentNextWaveProgressCue','recentCompletionCue','nextWaveProgressCueTimer','completionCueTimer'])
+      assert.equal(vm.runInContext(name,box),null,`${label}: ${change} clears ${name}`);
+    assert.ok(calls.includes('clear:7')&&calls.includes('clear:8'));
+    if(change!=='day')assert.ok(calls.includes('cache:loc'));
+  }
+}
+
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `${name} is missing`);
@@ -640,8 +709,8 @@ for (const [label, htmlPath] of builds) {
   assert.match(html, /updateRhythmAnchors\(\{ \.\.\.rhythmWeatherData, aqi, aqiObservedAt \}, now\)/, `${label}: live AQI merges into the existing rhythm context with a timestamp`);
   assert.match(html, /function renderHabits\(now = new Date\(\)\)[\s\S]*if \(rhythmWeatherData\) updateRhythmAnchors\(rhythmWeatherData, now\);[\s\S]*?\n\}/, `${label}: card rerenders restore live rhythm labels with the render transaction timestamp`);
   assert.match(html, /function renderInsights\(now = new Date\(\)\)[\s\S]*const generation = \+\+rhythmWeatherGeneration/, `${label}: environmental refresh uses a generation guard to reject superseded responses`);
-  assert.match(html, /if \(generation !== rhythmWeatherGeneration \|\| activeDateKey !== dateKey\(new Date\(\)\)\) return/, `${label}: superseded environmental responses are discarded`);
-  assert.match(html, /function refreshForDateRollover\(now = new Date\(\)\)[\s\S]*rhythmWeatherData = null[\s\S]*rhythmWeatherGeneration\+\+/, `${label}: rollover clears all environmental channels and bumps the generation`);
+  await assertStaleEnvironmentalResponses(html, label);
+  assertClockReconciliation(html, label);
   assert.match(html, /function toggleHabit\(id\) \{\s*const now = new Date\(\);\s*if \(!ensureCurrentRenderedDate\(now\)\) return;\s*const todayKey = dateKey\(now\);[\s\S]*renderHabits\(now\)/, `${label}: toggle threads its transaction timestamp through the rerender`);
   assert.match(html, /function adjustMeasuredHabit\(id, direction\) \{\s*const now = new Date\(\);\s*if \(!ensureCurrentRenderedDate\(now\)\) return;\s*const key = dateKey\(now\);[\s\S]*renderHabits\(now\)/, `${label}: measured adjustments thread the transaction timestamp through the rerender`);
   assert.match(html, /case 'uv-above':[\s\S]*!Number\.isFinite\(data\.uv\)[\s\S]*Sun protection at UV \$\{rhythm\.threshold\}\+[\s\S]*data\.uv >= rhythm\.threshold/, `${label}: partial forecast data keeps the configured UV threshold visible`);

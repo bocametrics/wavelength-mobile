@@ -23,6 +23,7 @@ private struct SnapshotNextWave: Decodable, Equatable {
     let detail: String
     let action: String
     let freshUntil: Date
+    let retainUntil: String?
 
     private enum CodingKeys: String, CodingKey {
         case state
@@ -34,7 +35,19 @@ private struct SnapshotNextWave: Decodable, Equatable {
         case detail
         case action
         case freshUntil
+        case retainUntil
     }
+
+    var withoutCurrentContext: Self {
+        Self(state: state, eyebrow: "Last suggested", habitId: habitId, icon: icon,
+             title: title, targetLabel: targetLabel, detail: "", action: action,
+             freshUntil: freshUntil, retainUntil: nil)
+    }
+}
+
+private struct SnapshotHabit: Decodable {
+    let id: String
+    let complete: Bool
 }
 
 private struct WidgetSnapshot: Decodable {
@@ -47,6 +60,7 @@ private struct WidgetSnapshot: Decodable {
     let nextRefreshAt: Date
     let progress: SnapshotProgress
     let nextWave: SnapshotNextWave
+    let habits: [SnapshotHabit]?
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
@@ -58,6 +72,30 @@ private struct WidgetSnapshot: Decodable {
         case nextRefreshAt
         case progress
         case nextWave
+        case habits
+    }
+
+    private var openHabit: Bool? {
+        habits.map { rows in
+            let matches = rows.filter { $0.id == nextWave.habitId }
+            return matches.count == 1 && matches.first?.complete == false
+        }
+    }
+
+    var retainUntil: Date? {
+        guard openHabit == true,
+              let value = nextWave.retainUntil,
+              let date = SnapshotReader.parseDate(value),
+              date > nextWave.freshUntil, date <= expiresAt else { return nil }
+        return date
+    }
+
+    func recommendation(at now: Date) -> SnapshotNextWave? {
+        guard !nextWave.habitId.isEmpty, !nextWave.title.isEmpty,
+              openHabit != false, now < expiresAt else { return nil }
+        if nextWave.freshUntil > now { return nextWave }
+        if let retainUntil, now < retainUntil { return nextWave.withoutCurrentContext }
+        return nil
     }
 }
 
@@ -79,8 +117,14 @@ private enum SnapshotReader {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: snapshotURL.path),
               let fileSize = attributes[.size] as? NSNumber,
               fileSize.intValue <= maximumSnapshotBytes,
-              let data = try? Data(contentsOf: snapshotURL, options: [.mappedIfSafe]),
-              data.count <= maximumSnapshotBytes,
+              let data = try? Data(contentsOf: snapshotURL, options: [.mappedIfSafe]) else {
+            return nil
+        }
+        return decode(data, now: now)
+    }
+
+    static func decode(_ data: Data, now: Date) -> WidgetSnapshot? {
+        guard data.count <= maximumSnapshotBytes,
               let snapshot = try? decoder.decode(WidgetSnapshot.self, from: data),
               snapshot.schemaVersion == 1 else {
             return nil
@@ -116,7 +160,7 @@ private enum SnapshotReader {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let value = try container.decode(String.self)
-            if let date = fractionalDateFormatter.date(from: value) ?? dateFormatter.date(from: value) {
+            if let date = parseDate(value) {
                 return date
             }
             throw DecodingError.dataCorruptedError(
@@ -126,6 +170,10 @@ private enum SnapshotReader {
         }
         return decoder
     }()
+
+    static func parseDate(_ value: String) -> Date? {
+        fractionalDateFormatter.date(from: value) ?? dateFormatter.date(from: value)
+    }
 
     private static let fractionalDateFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -157,21 +205,7 @@ private struct WavelengthEntry: TimelineEntry {
 
 private struct WavelengthProvider: TimelineProvider {
     func placeholder(in context: Context) -> WavelengthEntry {
-        WavelengthEntry(
-            date: Date(),
-            progress: SnapshotProgress(completed: 3, total: 5),
-            nextWave: SnapshotNextWave(
-                state: "available",
-                eyebrow: "Ideal now",
-                habitId: "movement",
-                icon: "🚶",
-                title: "Outdoor walk or movement",
-                targetLabel: "20+ min",
-                detail: "This is a good time for it.",
-                action: "View habit",
-                freshUntil: Date().addingTimeInterval(WavelengthWidgetConstants.retryInterval)
-            )
-        )
+        WavelengthEntry(date: Date(), progress: nil, nextWave: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (WavelengthEntry) -> Void) {
@@ -181,56 +215,43 @@ private struct WavelengthProvider: TimelineProvider {
             return
         }
 
-        let currentNextWave = snapshot.nextWave.freshUntil > now ? snapshot.nextWave : nil
+        let currentNextWave = context.family == .systemMedium ? snapshot.recommendation(at: now) : nil
         completion(WavelengthEntry(date: now, progress: snapshot.progress, nextWave: currentNextWave))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<WavelengthEntry>) -> Void) {
         let now = Date()
-        guard let snapshot = SnapshotReader.load(now: now) else {
+        completion(timeline(for: SnapshotReader.load(now: now), now: now, family: context.family))
+    }
+
+    func timeline(for snapshot: WidgetSnapshot?, now: Date, family: WidgetFamily) -> Timeline<WavelengthEntry> {
+        guard let snapshot else {
             let unavailableEntry = WavelengthEntry(date: now, progress: nil, nextWave: nil)
-            completion(Timeline(
+            return Timeline(
                 entries: [unavailableEntry],
                 policy: .after(now.addingTimeInterval(WavelengthWidgetConstants.retryInterval))
-            ))
-            return
+            )
         }
 
-        let currentNextWave = snapshot.nextWave.freshUntil > now ? snapshot.nextWave : nil
+        let currentNextWave = family == .systemMedium ? snapshot.recommendation(at: now) : nil
         let currentEntry = WavelengthEntry(
             date: now,
             progress: snapshot.progress,
             nextWave: currentNextWave
         )
-        let recommendationExpiryEntry = WavelengthEntry(
-            date: snapshot.nextWave.freshUntil,
-            progress: snapshot.progress,
-            nextWave: nil
-        )
+
         let expiryEntry = WavelengthEntry(
             date: snapshot.expiresAt,
             progress: nil,
             nextWave: nil
         )
-        let futureRefreshDates = [
-            snapshot.nextRefreshAt,
-            snapshot.nextWave.freshUntil,
-            snapshot.expiresAt
-        ]
-            .filter { $0 > now }
-        let refreshDate = futureRefreshDates.min()
-            ?? now.addingTimeInterval(WavelengthWidgetConstants.retryInterval)
-
-        if context.family == .systemMedium,
-           snapshot.nextWave.freshUntil > now,
-           snapshot.nextWave.freshUntil < snapshot.expiresAt {
-            completion(Timeline(
-                entries: [currentEntry, recommendationExpiryEntry, expiryEntry],
-                policy: .after(refreshDate)
-            ))
-        } else {
-            completion(Timeline(entries: [currentEntry, expiryEntry], policy: .after(refreshDate)))
-        }
+        let recommendationDates = [snapshot.nextWave.freshUntil, snapshot.retainUntil].compactMap { $0 }
+        let refreshDate = ([snapshot.nextRefreshAt, snapshot.expiresAt] + recommendationDates)
+            .filter { $0 > now }.min() ?? snapshot.expiresAt
+        let recommendationEntries = currentNextWave == nil ? [] : recommendationDates
+            .filter { $0 > now && $0 < snapshot.expiresAt }
+            .map { WavelengthEntry(date: $0, progress: snapshot.progress, nextWave: snapshot.recommendation(at: $0)) }
+        return Timeline(entries: [currentEntry] + recommendationEntries + [expiryEntry], policy: .after(refreshDate))
     }
 }
 
@@ -250,7 +271,7 @@ private struct WavelengthWidgetView: View {
                     nextWaveView(nextWave)
                         .privacySensitive()
                 } else {
-                    nextWaveUnavailableView
+                    smallWidgetView
                 }
             case .systemSmall:
                 smallWidgetView
@@ -329,13 +350,15 @@ private struct WavelengthWidgetView: View {
                     }
                     .padding(.bottom, 5)
 
-                    Text(nextWave.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    if !nextWave.detail.isEmpty {
+                        Text(nextWave.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
 
-                    if !nextWave.action.isEmpty {
+                    if nextWave.action == "View habit" {
                         Text(nextWave.action)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(accentColor)
@@ -345,43 +368,6 @@ private struct WavelengthWidgetView: View {
                             .widgetAccentable()
                             .padding(.top, 12)
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 4)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .multilineTextAlignment(.leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var nextWaveUnavailableView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 4)
-
-            HStack(alignment: .top, spacing: 14) {
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(accentColor)
-                    .frame(width: 44, height: 44)
-                    .background(
-                        accentColor.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    )
-                    .widgetAccentable()
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Open Wavelength")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text("Open the app for an updated suggestion.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .padding(.top, 5)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -459,19 +445,11 @@ private struct WavelengthWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             widgetSectionHeader("TODAY’S HABITS", alignment: .center)
 
-            Spacer()
-
-            Image(systemName: "arrow.up.forward.app")
-                .font(.title2)
-                .foregroundStyle(accentColor)
-                .widgetAccentable()
-            Text("Open Wavelength")
-                .font(.headline)
-                .foregroundStyle(.primary)
-            Text("Refresh today’s progress in the app.")
+            Text("Progress unavailable")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .accessibilityElement(children: .combine)
     }
@@ -521,8 +499,8 @@ struct WavelengthWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: WavelengthProvider()) { entry in
             WavelengthWidgetView(entry: entry)
         }
-        .configurationDisplayName("Today’s Wavelength")
-        .description("See today’s habit progress or current Next Wave suggestion at a glance.")
+        .configurationDisplayName("Favorable")
+        .description("See today’s habit progress or current Next Up suggestion at a glance.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

@@ -21,6 +21,54 @@ function extractDefaultHabits(source) {
   return JSON.parse(JSON.stringify(context.result));
 }
 
+function assertClockReconciliation(html, label, events = false) {
+  let day='2026-08-30', zone='America/New_York', offset=240;
+  const calls=[], handlers={};
+  const box={Date:class extends Date { getTimezoneOffset(){return offset;} }, Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:zone})})},
+    dateKey:()=>day, LOC_CACHE_KEY:'loc', localStorage:{removeItem:key=>calls.push(`cache:${key}`)},
+    clearTimeout:id=>calls.push(`clear:${id}`),
+    queueNativeNotificationSync:()=>calls.push('sync'),
+    reloadHabits:()=>calls.push('reload'), updateDateDisplay:()=>calls.push('date'),
+    renderHabits:()=>calls.push('habits'), renderInsights:()=>calls.push('insights'),
+    scheduleNextDateRollover:()=>calls.push('dateTimer'), scheduleNextWaveContextRefresh:()=>calls.push('contextTimer'),
+    document:{visibilityState:'visible',addEventListener:(n,f)=>handlers[n]=f}, window:{addEventListener:(n,f)=>handlers[n]=f},
+    shouldRefreshEnvironmentalData:()=>false, renderNextWave:()=>calls.push('next'),
+    abortSpy:()=>calls.push('abort'), now:{getTimezoneOffset:()=>offset}};
+  vm.createContext(box);
+  vm.runInContext(['getLocalClockSignature','refreshForDateRollover','reconcileLocalClock'].map(n=>extractFunction(html,n)).join('\n')+`
+    let lastRenderedDateKey='2026-08-30', lastLocalClockSignature=getLocalClockSignature(now);
+    let rhythmWeatherController, rhythmWeatherData, rhythmWeatherGeneration=4, rhythmWeatherReadyGeneration,
+    rhythmWeatherRefreshPromise, environmentLifecycleRefreshAt, nextWaveFocusCue, recentNextWaveProgressCue,
+    recentCompletionCue, nextWaveProgressCueTimer, completionCueTimer;
+    function seed(){rhythmWeatherController={abort:abortSpy};rhythmWeatherData={uv:5,aqi:4,feel:80};
+      rhythmWeatherReadyGeneration=4;rhythmWeatherRefreshPromise={};environmentLifecycleRefreshAt=99;
+      nextWaveFocusCue={};recentNextWaveProgressCue={};recentCompletionCue={};nextWaveProgressCueTimer=7;completionCueTimer=8;}
+    seed();`,box);
+  if(events) for(const [target,event] of [['document','visibilitychange'],['window','pageshow']]) {
+    const start=html.lastIndexOf(`${target}.addEventListener('${event}'`);
+    assert.ok(start>=0, `${label}: ${event} exists`);
+    const end=html.indexOf('\n  });',start);
+    assert.ok(end>start);
+    vm.runInContext(html.slice(start,end+7),box);
+  }
+  for(const change of ['day','zone','offset']) {
+    vm.runInContext('seed()',box); calls.length=0;
+    const generation=vm.runInContext('rhythmWeatherGeneration',box);
+    if(change==='day')day='2026-08-31';else if(change==='zone')zone='America/Chicago';else offset=300;
+    if(events) handlers[change==='zone'?'pageshow':'visibilitychange']();
+    else assert.equal(vm.runInContext('reconcileLocalClock(now)',box),true);
+    assert.deepEqual(calls.filter(x=>['abort','reload','date','habits','insights','sync','dateTimer','contextTimer'].includes(x)),
+      ['abort','reload','date','habits','insights','sync','dateTimer','contextTimer'],`${label}: ${change} invalidates then rebuilds`);
+    assert.equal(vm.runInContext('rhythmWeatherGeneration',box),generation+1);
+    assert.equal(vm.runInContext('rhythmWeatherReadyGeneration',box),-1);
+    assert.equal(vm.runInContext('environmentLifecycleRefreshAt',box),0);
+    for(const name of ['rhythmWeatherController','rhythmWeatherData','rhythmWeatherRefreshPromise','nextWaveFocusCue','recentNextWaveProgressCue','recentCompletionCue','nextWaveProgressCueTimer','completionCueTimer'])
+      assert.equal(vm.runInContext(name,box),null,`${label}: ${change} clears ${name}`);
+    assert.ok(calls.includes('clear:7')&&calls.includes('clear:8'));
+    if(change!=='day')assert.ok(calls.includes('cache:loc'));
+  }
+}
+
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `${name} is missing`);
@@ -717,9 +765,14 @@ for (const [label, htmlPath] of builds) {
     `${label}: resetting order retains archived IDs in their complete-catalog slots`,
   );
 
+  assertClockReconciliation(html, label);
   const rolloverCalls = [];
   const rolloverContext = {
     dateKey:value => value.key,
+    Intl, clearTimeout:()=>{}, localStorage:{removeItem:()=>{}}, LOC_CACHE_KEY:'loc',
+    lastLocalClockSignature:null, rhythmWeatherReadyGeneration:0, environmentLifecycleRefreshAt:1,
+    nextWaveFocusCue:{}, recentNextWaveProgressCue:{}, recentCompletionCue:{},
+    nextWaveProgressCueTimer:null, completionCueTimer:null, queueNativeNotificationSync:()=>{},
     reloadHabits:value => rolloverCalls.push(`reload:${value.key}`),
     updateDateDisplay:value => rolloverCalls.push(`date:${value.key}`),
     renderHabits:value => rolloverCalls.push(`habits:${value.key}`),
@@ -732,8 +785,8 @@ for (const [label, htmlPath] of builds) {
   };
   vm.createContext(rolloverContext);
   vm.runInContext(
-    `${extractFunction(html, 'refreshForDateRollover')}\n` +
-    `globalThis.changed = refreshForDateRollover({ key:'2026-10-06' });`,
+    `${extractFunction(html, 'getLocalClockSignature')}\n${extractFunction(html, 'refreshForDateRollover')}\n` +
+    `globalThis.changed = refreshForDateRollover({ key:'2026-10-06', getTimezoneOffset:()=>0 });`,
     rolloverContext,
   );
   assert.equal(rolloverContext.changed, true, `${label}: a new local date triggers rollover`);

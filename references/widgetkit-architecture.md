@@ -33,12 +33,12 @@ The top-level fields are:
 - `expiresAt`: local midnight. The entire snapshot fails closed after this time.
 - `nextRefreshAt`: a soft opportunity for WidgetKit to request a newer snapshot, capped at `expiresAt`. It does not invalidate otherwise trustworthy guidance.
 - `progress`: completed and total scheduled-habit counts.
-- `nextWave`: allowlisted presentation fields only: state, eyebrow, habit ID, habit emoji, title, target label, detail, action label, and `freshUntil`.
+- `nextWave`: allowlisted presentation fields only: state, eyebrow, habit ID, habit emoji, title, target label, detail, action label, `freshUntil`, and an optional `retainUntil` for last-suggested identity only.
 - `habits`: today's scheduled habits in canonical user order, stable-partitioned with incomplete rows before completed rows. Each row contains only identity, presentation, completion, and optional measured-progress fields.
 
 Raw LocalStorage, history, location, weather payloads, category definitions, user profile data, and recommendation evidence are never copied into the shared snapshot. Environmental copy expires at the earliest applicable recommendation boundary, source-freshness boundary, or local midnight.
 
-The JavaScript recommendation engine may attach non-enumerable `recommendationBoundaryAt` and `recommendationSourceFreshUntil` metadata while authoring a result. These internal values help determine `freshUntil`, but they are deliberately excluded from the schema-v1 allowlist. The semantic boundary considers the earliest relevant phase transition across all open habits, not only the habit currently displayed. Source freshness covers observed daylight or AQI data that affected eligibility or selection. Swift receives only the final app-authored deadline and never recreates scheduling or recommendation logic. The complete timing policy is documented in [`widgetkit-freshness-contracts.md`](widgetkit-freshness-contracts.md).
+The JavaScript publisher converts runtime-only recommendation boundaries into absolute context and retention deadlines. Swift receives those deadlines and presentation fields, not recommendation evidence, and never recreates scheduling or recommendation logic. See [`widgetkit-freshness-contracts.md`](widgetkit-freshness-contracts.md).
 
 ## Native storage contract
 
@@ -61,7 +61,7 @@ The first visible widget shows today’s completed/total count inside a circular
 - Uses the snapshot’s valid IANA time zone when checking `dayKey`, otherwise the device time zone.
 - Adds a fail-closed timeline entry at `expiresAt`, ensuring yesterday’s progress disappears at local midnight even if WidgetKit delays a reload.
 - Uses `nextRefreshAt` and `expiresAt` for timeline scheduling without treating either recommendation refresh opportunities or recommendation freshness as progress expiry.
-- Shows an honest **Open Wavelength** recovery state when no valid snapshot is available.
+- Shows **Progress unavailable** without a CTA when no valid snapshot is available.
 - Uses semantic foregrounds, `containerBackground(for: .widget)`, `widgetRenderingMode`, and `widgetAccentable()` to adapt across full-color, accented/tinted, and vibrant contexts.
 - Marks progress as privacy-sensitive and remains read-only; tapping the widget uses WidgetKit’s default app-launch behavior.
 
@@ -71,12 +71,12 @@ The medium widget renders the current app-authored Next Wave presentation model.
 
 - The schema-v1 `nextWave` object is required and is decoded only into its allowlisted state, eyebrow, habit ID, habit emoji, title, target label, detail, action label, and `freshUntil` fields. A missing or malformed object invalidates the whole snapshot.
 - `freshUntil` may equal or outlive `nextRefreshAt`, but it must not exceed `expiresAt`. A recommendation is current only while `freshUntil` is later than the timeline date.
-- Recommendation staleness does not invalidate valid same-day progress. At `freshUntil`, the medium timeline fails closed to an **Open Wavelength** recovery state while retaining progress for the small family; the whole snapshot still fails closed at `expiresAt`.
-- Reload policy considers `nextRefreshAt`, `freshUntil`, and `expiresAt`, so the app’s earliest known boundary remains authoritative even when iOS delays a reload.
-- Placeholder and gallery snapshots provide representative content for both implemented families without introducing a second decision engine.
-- Quiet Moment uses the same tile-and-content renderer as every other app-authored Next Wave state, with the shared title **Nothing stands out right now.** Detail and action copy remain bounded with line limits and scaling; the eyebrow and title keep their stable semantic sizes and use one-line tail truncation. The eyebrow and title rows use the in-app card’s five-point separation, while the action keeps the app card’s 12-point top gap and 40-point minimum height. Primary and secondary semantic styles, widget accenting, and container backgrounds adapt to full-color, accented/tinted, and vibrant rendering modes.
+- Recommendation staleness does not invalidate same-day progress. At `freshUntil` the medium timeline strips the context and timing claim from an explicitly retainable habit; at `retainUntil`, or immediately if there is no eligible retained habit, it shows progress only. The whole snapshot fails closed at `expiresAt`.
+- The timeline includes the applicable presentation cutoffs and local midnight without relying on a successful reload when a deadline passes. The reload request is scheduled separately and its execution is controlled by WidgetKit.
+- The placeholder has no sample habit or sample progress. The gallery snapshot reads the same app-authored data and timing rules as the normal timeline.
+- Fresh and retained habits use the same card. The retained card says **Last suggested** and omits the stale detail. Quiet Moment and other states without a habit use the shared progress view instead. The eyebrow and title retain one-line tail truncation; styles and backgrounds still adapt to WidgetKit rendering modes.
 - Recommendation content is privacy-sensitive. The final action is a visual launch affordance rather than a completion control; the widget remains read-only, with no direct completion, App Intent, weather lookup, or independent shared-state mutation.
-- When the recommendation is genuinely stale or unavailable, the medium surface mirrors the same rounded-tile visual grammar and says **Open Wavelength** with **Open the app for an updated suggestion.** Merely opening or foregrounding the app recomputes and republishes; no manual refresh gesture is required.
+- Neither family shows an open-app or refresh CTA when there is no recommendation. The default WidgetKit tap to open the app is unchanged.
 
 ## Supported families and limitations
 
@@ -84,9 +84,9 @@ The medium widget renders the current app-authored Next Wave presentation model.
 2. `systemMedium`: current Next Wave recommendation — implemented in Phase 3.
 3. `systemLarge`: intentionally not supported. The two compact widgets already provide progress and recommendation entry points, while the full app remains the better place to browse or complete ordered habits.
 
-Both implemented widgets are read-only. Taps open Wavelength; direct completion through App Intents remains deferred until shared-state reconciliation is proven reliable. The extension depends on the containing app to publish fresh snapshots, and WidgetKit controls the exact reload time, so stale guidance always falls back rather than being recomputed in the extension.
+Both widgets are read-only. Taps open Favorable; direct completion via App Intents remains deferred. The app must run to publish a new recommendation. WidgetKit controls reload timing, and the extension only renders, strips or hides content from the last snapshot.
 
-## Final appearance verification
+## Historical appearance verification (before last-suggested retention)
 
 The final simulator matrix covers both supported families in light and dark system appearances:
 

@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';import vm from 'node:vm';
+const s=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+function fn(name){const a=s.indexOf('function '+name+'('),b=s.indexOf('\nfunction ',a+1);assert.ok(a>=0&&b>a);return s.slice(a,b);}
+const box={SYSTEM_HABIT_IDS:new Set(),parseSystemClockTime:t=>Number(t.slice(0,2))*60+Number(t.slice(3)),formatSystemClockTime:t=>t};vm.createContext(box);
+vm.runInContext(s.slice(s.indexOf('// BEGIN TRANSPARENT RULE MODEL'),s.indexOf('// END TRANSPARENT RULE MODEL'))+'\n'+fn('projectRecommendationCatalog')+'\nthis.api={legacyRecommendationPolicy,normalizeRecommendationPolicy,compileRecommendationPolicy,projectRecommendationCatalog};',box);
+const a=box.api,plain=x=>JSON.parse(JSON.stringify(x));
+const h={id:'custom-legacy',context:{setting:'outdoor',duration:20,daylight:'required',versions:{indoor:{duration:10}}}};
+const policy=a.legacyRecommendationPolicy(h,true);const before=JSON.stringify(policy);
+assert.equal(a.compileRecommendationPolicy(policy).versions.indoor.duration,10,'omitted compiler API retains historical/legacy output');
+const projected=a.projectRecommendationCatalog([h],{schemaVersion:1,settings:[{habitId:h.id,policy,history:[{at:0,policy}]}]},null)[0];
+assert.equal(projected.context.versions,undefined,'live imported policies cannot create retired indoor fallback');
+assert.equal(projected.context.daylight,'required','daylight safety remains');assert.equal(projected.context.setting,'outdoor','no false indoor classification');
+assert.equal(JSON.stringify(policy),before,'raw legacy alternative and timestamped history remain intact');assert.deepEqual(plain(projected.recommendationHistory),[{at:0,policy:plain(policy)}]);
+const defaults=a.projectRecommendationCatalog([h],null,null)[0];assert.equal(defaults.context.versions,undefined,'default-derived live alternatives are retired too');
+console.log('PASS retired current fallback, legacy compiler output, raw policy/history preservation and outdoor constraints');
+vm.runInContext(fn('getHabitRecommendationFit'),box);
+box.normalizeRhythmConfig=x=>x;box.getEffectiveRecommendationContext=h=>h.context;box.getDaylightState=()=>true;box.parseDisplayClockMinutes=()=>null;
+const now=new Date(2026,10,7,12,0);
+assert.equal(box.getHabitRecommendationFit(projected,now,{aqi:160}).eligible,false,'retiring alternatives must not re-enable unsafe outdoor exposure');
+console.log('PASS poor-air safety stays independent of retired alternatives');
+const neutralPurpose = {...policy,purpose:'none',rhythm:{type:'aqi-below',threshold:100}};
+const retainedSafety = a.projectRecommendationCatalog([h],{schemaVersion:1,settings:[{habitId:h.id,policy:neutralPurpose,history:[]}]},null)[0];
+assert.equal(box.getHabitRecommendationFit(retainedSafety,now,{aqi:160}).eligible,false,'retiring imported alternatives preserves AQI safety even when saved purpose is neither');

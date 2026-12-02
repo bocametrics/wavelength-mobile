@@ -60,6 +60,8 @@ function loadScheduleFunctions(html) {
     'formatSystemHabitTitle',
     'deriveSystemHabitContext',
     'buildRuntimeHabits',
+    'normalizeHabitIcon',
+    'normalizeCategoryEmoji',
     ];
   const context = {};
   vm.createContext(context);
@@ -106,9 +108,10 @@ for (const [label, htmlPath] of builds) {
   );
   assert.throws(
     () => fns.normalizeCustomHabitOverrides({ wake: { icon: '<svg onload=alert(1)>' } }, customDefaults, true),
-    /unsupported field/i,
-    `${label}: imports cannot override structural/rendered fields`,
+    /invalid emoji/i,
+    `${label}: editable emoji cannot import structural markup`,
   );
+  assert.equal(fns.normalizeCustomHabitOverrides({ wake:{icon:'🎯'} },customDefaults,true).wake.icon,'🎯');
   const repairedLocal = fns.normalizeCustomHabitOverrides(
     { wake: { text: 'Early start', days: [9] } },
     customDefaults,

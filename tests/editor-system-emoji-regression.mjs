@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const s=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const fn=name=>{const a=s.indexOf('function '+name+'('),b=s.indexOf('\nfunction ',a+1);assert.ok(a>=0&&b>a);return s.slice(a,b);};
+const box={};vm.createContext(box);vm.runInContext(['HABIT_NAME_MAX','HABIT_CARD_NOTE_MAX'].map(n=>s.match(new RegExp('const '+n+' = [^;]+;'))[0]).join('\n')+'\n'+['normalizeCategoryEmoji','normalizeHabitIcon','getHabitEditorValidationErrors'].map(fn).join('\n')+'\nthis.validate=getHabitEditorValidationErrors;',box);
+const draft={cat:'mind',text:'Valid practice',note:'A short description',days:[0,1,2,3,4,5,6],measurement:'check'};
+assert.deepEqual(JSON.parse(JSON.stringify(box.validate(draft,null,{isSystem:true}))),{},'legacy system validator callers may omit the newly editable emoji field');
+assert.equal(box.validate(draft).icon,'Choose exactly one emoji.','custom omitted-emoji validation remains strict');
+for(const icon of [undefined,null,'not emoji','⭐🎯','<svg onload=alert(1)>'])assert.equal(box.validate({...draft,icon},null,{isSystem:true}).icon,'Choose exactly one emoji.','present system emoji is validated, never grandfathered invalid');
+for(const icon of ['🎯','👩🏽‍🚀','🇺🇸'])assert.equal(box.validate({...draft,icon},null,{isSystem:true}).icon,undefined,'valid real-picker grapheme persists');
+console.log('PASS legacy omitted system-emoji API plus strict present/system/custom emoji authoring');

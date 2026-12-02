@@ -27,7 +27,10 @@ function collectErrors(page) {
   await page.setViewport({ width:390, height:844, deviceScaleFactor:1 });
   const errors = collectErrors(page);
   await page.evaluateOnNewDocument(() => {
-    const calls = { checked:0, requested:0, scheduled:[], cancelled:[], action:null };
+    const calls = { checked:0, requested:0, scheduled:[], cancelled:[], readbacks:[], action:null };
+    const pending = new Map([[42, { id:42, title:'Unrelated reminder' }]]);
+    const copy = value => JSON.parse(JSON.stringify(value));
+    window.__nativePending = () => copy([...pending.values()]);
     window.__nativeNotificationCalls = calls;
     window.WavelengthNative = {
       isNative:true,
@@ -35,8 +38,9 @@ function collectErrors(page) {
       notifications:{
         checkPermissions: async () => { calls.checked += 1; return { display:'granted' }; },
         requestPermissions: async () => { calls.requested += 1; return { display:'granted' }; },
-        schedule: async payload => { calls.scheduled.push(payload); return {}; },
-        cancel: async payload => { calls.cancelled.push(payload); return {}; },
+        getPending: async () => { const notifications = copy([...pending.values()]); calls.readbacks.push(notifications); return { notifications }; },
+        schedule: async payload => { calls.scheduled.push(copy(payload)); for (const row of payload.notifications) pending.set(row.id, copy(row)); return {}; },
+        cancel: async payload => { calls.cancelled.push(copy(payload)); for (const row of payload.notifications) pending.delete(row.id); return {}; },
         addActionListener: async callback => { calls.action = callback; return { remove:async () => {} }; },
       },
     };
@@ -106,10 +110,20 @@ function collectErrors(page) {
   assert.match(enabled.status, /^Daily at \d{1,2}:\d{2} [AP]M$/);
   assert.ok(enabled.calls.scheduled[0].notifications.length >= 13 && enabled.calls.scheduled[0].notifications.length <= 14);
   assert.ok(enabled.calls.scheduled[0].notifications.every(request =>
-    request.title === 'Your next wave is ready' &&
-    request.body === 'Open Wavelength for one useful next step.' &&
+    request.title === 'Your Next Up suggestion is ready' &&
+    request.body === 'Open Favorable for one useful next step.' &&
     request.extra.route === 'home'
   ));
+
+  await page.waitForFunction(() => /^Daily at /.test(document.getElementById('nativeNotificationStatus').textContent));
+  const readback = await page.evaluate(() => ({ pending:window.__nativePending(), ids:JSON.parse(localStorage.getItem(NATIVE_NOTIFICATION_IDS_KEY)) }));
+  const requests = enabled.calls.scheduled[0].notifications;
+  assert.deepEqual(readback.pending.filter(n => n.id !== 42), requests, 'pending readback retains exact scheduled payload');
+  assert.deepEqual(readback.ids, requests.map(n => n.id), 'metadata records only read-back owned IDs');
+  const [hour, minute] = reminderTime.split(':').map(Number);
+  assert.ok(requests.every(n => n.schedule.repeats === false && !Object.hasOwn(n.schedule, 'at') &&
+    n.schedule.on.hour === hour && n.schedule.on.minute === minute && n.schedule.on.second === 0 &&
+    ['year','month','day'].every(k => Number.isInteger(n.schedule.on[k]))), 'one-shot local calendar triggers, not absolute instants');
 
   await page.click('#navInsights');
   await page.waitForFunction(() => !document.getElementById('insightsView').hidden);
@@ -122,6 +136,14 @@ function collectErrors(page) {
   await page.$eval('#nativeNotificationCard', element => element.scrollIntoView({ block:'center' }));
   await page.waitForFunction(() => getComputedStyle(document.getElementById('nativeNotificationCard')).opacity === '1');
   await page.screenshot({ path:path.join(SHOT_DIR, `wavelength-native-notifications-${THEME}.png`) });
+  await page.click('label[for="nextWaveNotificationsEnabled"]');
+  await page.waitForFunction(() => document.getElementById('nativeNotificationStatus').textContent === 'Off');
+  const disabled = await page.evaluate(() => ({ pending:window.__nativePending(), calls:window.__nativeNotificationCalls,
+    ids:JSON.parse(localStorage.getItem(NATIVE_NOTIFICATION_IDS_KEY)) }));
+  assert.deepEqual(disabled.pending, [{ id:42, title:'Unrelated reminder' }], 'disable cancels owned reminders only');
+  assert.deepEqual(disabled.calls.cancelled.at(-1).notifications.map(n => n.id).sort(), requests.map(n => n.id).sort());
+  assert.deepEqual(disabled.ids, [], 'empty owned readback clears metadata');
+  assert.equal(disabled.calls.requested, 1, 'disable never prompts');
   assert.deepEqual(errors, [], errors.join('\n'));
   console.log(`native notification 390px ${THEME} Edge flow passed`);
 })().catch(error => {

@@ -61,13 +61,14 @@ let browser;
     return {
       override:overrides.stretch?.preferenceWindow || null,
       backupVersion:payload.version,
+      preference:HABITS.find(habit => habit.id === 'stretch').recommendationPolicy.preference,
       payloadOverride:payload.customHabits.stretch?.preferenceWindow || null,
       runtimeStretch:HABITS.find(habit => habit.id === 'stretch')?.preferenceWindow || null,
     };
   });
   assert.deepEqual(stored, {
-    override:{ idealStart:450, idealEnd:451 }, backupVersion:11,
-    payloadOverride:{ idealStart:450, idealEnd:451 }, runtimeStretch:{ idealStart:450, idealEnd:451 },
+    override:{ idealStart:435, idealEnd:465 }, backupVersion:12, preference:{mode:'around',minute:450},
+    payloadOverride:{ idealStart:435, idealEnd:465 }, runtimeStretch:{ idealStart:435, idealEnd:465 },
   });
 
   const stretchFit = await page.evaluate(() => {
@@ -78,6 +79,7 @@ let browser;
   assert.equal(stretchFit.eligible, true);
   assert.equal(stretchFit.phase, 'ideal');
 
+  await page.reload({waitUntil:'networkidle0'});
   await openStretch();
   assert.equal(await page.$eval('#habitEditorBody .eh-custom-specific-time', input => input.value), '07:30');
   await page.screenshot({ path:SHOT, fullPage:false });

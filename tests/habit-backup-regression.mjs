@@ -86,7 +86,7 @@ function assertOrdered(source, tokens, message) {
 for (const [label, htmlPath] of builds) {
   const html = fs.readFileSync(htmlPath, 'utf8');
 
-  assert.match(html, /const BACKUP_VERSION\s*=\s*11\s*;/,
+  assert.match(html, /const BACKUP_VERSION\s*=\s*12\s*;/,
     `${label}: portable backups advance to version 10 without weakening lifecycle compatibility`);
 
   const exporter = extractFunction(html, 'createBackupPayload');
@@ -100,7 +100,7 @@ for (const [label, htmlPath] of builds) {
     `${label}: v9 export retains completion, progress, and evidence documents`);
 
   const importer = extractFunction(html, 'importBackupFile');
-  assert.match(importer, /\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8,\s*9,\s*10,\s*BACKUP_VERSION\]\.includes\(payload\.version\)/,
+  assert.match(importer, /\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8,\s*9,\s*10,\s*11,\s*BACKUP_VERSION\]\.includes\(payload\.version\)/,
     `${label}: versions 1 through 10 remain importable under v11`);
   assert.match(importer, /payload\.version >= 9 && !payload\.habitCatalog/,
     `${label}: a v9 document without its lifecycle catalog fails closed`);
@@ -144,13 +144,14 @@ for (const [label, htmlPath] of builds) {
     'CUSTOM_HABITS_KEY',
     'HABIT_CATALOG_KEY',
     'CUSTOM_NEXT_WAVE_KEY',
+    'RECOMMENDATION_CONFIG_KEY',
   ];
   for (const constantName of snapshotConstantNames) {
     assert.match(snapshotSource, new RegExp(`\\[${constantName}\\]\\s*:`),
       `${label}: atomic import includes ${constantName}`);
   }
-  assert.equal((snapshotSource.match(/^\s*\[[A-Z_]+\]\s*:/gm) || []).length, 8,
-    `${label}: atomic import snapshot contains exactly eight persisted documents`);
+  assert.equal((snapshotSource.match(/^\s*\[[A-Z_]+\]\s*:/gm) || []).length, 9,
+    `${label}: atomic import snapshot contains exactly nine persisted documents`);
   assert.match(importer, /commitStorageSnapshot\(localStorage, importedSnapshot\)[\s\S]*habitCatalogState = importedHabitCatalog[\s\S]*reloadHabits\(importDate\)/,
     `${label}: runtime adopts the committed lifecycle catalog before rebuilding active habits`);
 
@@ -172,7 +173,8 @@ for (const [label, htmlPath] of builds) {
     CUSTOM_HABITS_KEY:'wavelength_wpb_habits',
     HABIT_CATALOG_KEY:'wavelength_habit_catalog_v1',
     CUSTOM_NEXT_WAVE_KEY:'wavelength_custom_next_wave_v1',
-  }, `${label}: the journaled snapshot resolves to the app's eight authoritative persistence keys`);
+    RECOMMENDATION_CONFIG_KEY:'wavelength_recommendation_config_v1',
+  }, `${label}: the journaled snapshot resolves to the app's nine authoritative persistence keys`);
   const original = Object.fromEntries(
     Object.values(resolvedKeys).map(key => [key, `old-${key}`]),
   );
@@ -180,19 +182,19 @@ for (const [label, htmlPath] of builds) {
     Object.keys(original).map(key => [key, `new-${key}`]),
   );
   const journalKey = extractStringConstant(html, 'IMPORT_JOURNAL_KEY');
-  for (let failAt = 1; failAt <= 10; failAt += 1) {
+  for (let failAt = 1; failAt <= 11; failAt += 1) {
     const storage = makeStorage(original, failAt);
     assert.throws(() => commitStorageSnapshot(storage, replacement), /injected quota failure/,
       `${label}: mutation ${failAt} reaches the atomic import boundary`);
     assert.deepEqual(Object.fromEntries(storage.values), original,
-      `${label}: mutation ${failAt} restores all eight authoritative documents`);
+      `${label}: mutation ${failAt} restores all nine authoritative documents`);
     assert.equal(storage.values.has(journalKey), false,
       `${label}: mutation ${failAt} leaves no completed recovery journal behind`);
   }
   const successfulStorage = makeStorage(original);
   commitStorageSnapshot(successfulStorage, replacement);
   assert.deepEqual(Object.fromEntries(successfulStorage.values), replacement,
-    `${label}: successful atomic import commits all eight authoritative documents`);
+    `${label}: successful atomic import commits all nine authoritative documents`);
   assert.equal(successfulStorage.values.has(journalKey), false,
     `${label}: successful atomic import removes its recovery journal`);
 }

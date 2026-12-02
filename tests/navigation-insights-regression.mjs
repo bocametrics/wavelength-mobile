@@ -10,6 +10,54 @@ const builds = [
   ['desktop', path.resolve(here, 'fixtures/friday_app_2026-07-12.html')],
 ];
 
+function assertClockReconciliation(html, label, events = false) {
+  let day='2026-08-30', zone='America/New_York', offset=240;
+  const calls=[], handlers={};
+  const box={Date:class extends Date { getTimezoneOffset(){return offset;} }, Intl:{DateTimeFormat:()=>({resolvedOptions:()=>({timeZone:zone})})},
+    dateKey:()=>day, LOC_CACHE_KEY:'loc', localStorage:{removeItem:key=>calls.push(`cache:${key}`)},
+    clearTimeout:id=>calls.push(`clear:${id}`),
+    queueNativeNotificationSync:()=>calls.push('sync'),
+    reloadHabits:()=>calls.push('reload'), updateDateDisplay:()=>calls.push('date'),
+    renderHabits:()=>calls.push('habits'), renderInsights:()=>calls.push('insights'),
+    scheduleNextDateRollover:()=>calls.push('dateTimer'), scheduleNextWaveContextRefresh:()=>calls.push('contextTimer'),
+    document:{visibilityState:'visible',addEventListener:(n,f)=>handlers[n]=f}, window:{addEventListener:(n,f)=>handlers[n]=f},
+    shouldRefreshEnvironmentalData:()=>false, renderNextWave:()=>calls.push('next'),
+    abortSpy:()=>calls.push('abort'), now:{getTimezoneOffset:()=>offset}};
+  vm.createContext(box);
+  vm.runInContext(['getLocalClockSignature','refreshForDateRollover','reconcileLocalClock'].map(n=>extractFunction(html,n)).join('\n')+`
+    let lastRenderedDateKey='2026-08-30', lastLocalClockSignature=getLocalClockSignature(now);
+    let rhythmWeatherController, rhythmWeatherData, rhythmWeatherGeneration=4, rhythmWeatherReadyGeneration,
+    rhythmWeatherRefreshPromise, environmentLifecycleRefreshAt, nextWaveFocusCue, recentNextWaveProgressCue,
+    recentCompletionCue, nextWaveProgressCueTimer, completionCueTimer;
+    function seed(){rhythmWeatherController={abort:abortSpy};rhythmWeatherData={uv:5,aqi:4,feel:80};
+      rhythmWeatherReadyGeneration=4;rhythmWeatherRefreshPromise={};environmentLifecycleRefreshAt=99;
+      nextWaveFocusCue={};recentNextWaveProgressCue={};recentCompletionCue={};nextWaveProgressCueTimer=7;completionCueTimer=8;}
+    seed();`,box);
+  if(events) for(const [target,event] of [['document','visibilitychange'],['window','pageshow']]) {
+    const start=html.lastIndexOf(`${target}.addEventListener('${event}'`);
+    assert.ok(start>=0, `${label}: ${event} exists`);
+    const end=html.indexOf('\n  });',start);
+    assert.ok(end>start);
+    vm.runInContext(html.slice(start,end+7),box);
+  }
+  for(const change of ['day','zone','offset']) {
+    vm.runInContext('seed()',box); calls.length=0;
+    const generation=vm.runInContext('rhythmWeatherGeneration',box);
+    if(change==='day')day='2026-08-31';else if(change==='zone')zone='America/Chicago';else offset=300;
+    if(events) handlers[change==='zone'?'pageshow':'visibilitychange']();
+    else assert.equal(vm.runInContext('reconcileLocalClock(now)',box),true);
+    assert.deepEqual(calls.filter(x=>['abort','reload','date','habits','insights','sync','dateTimer','contextTimer'].includes(x)),
+      ['abort','reload','date','habits','insights','sync','dateTimer','contextTimer'],`${label}: ${change} invalidates then rebuilds`);
+    assert.equal(vm.runInContext('rhythmWeatherGeneration',box),generation+1);
+    assert.equal(vm.runInContext('rhythmWeatherReadyGeneration',box),-1);
+    assert.equal(vm.runInContext('environmentLifecycleRefreshAt',box),0);
+    for(const name of ['rhythmWeatherController','rhythmWeatherData','rhythmWeatherRefreshPromise','nextWaveFocusCue','recentNextWaveProgressCue','recentCompletionCue','nextWaveProgressCueTimer','completionCueTimer'])
+      assert.equal(vm.runInContext(name,box),null,`${label}: ${change} clears ${name}`);
+    assert.ok(calls.includes('clear:7')&&calls.includes('clear:8'));
+    if(change!=='day')assert.ok(calls.includes('cache:loc'));
+  }
+}
+
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `${name} is missing`);
@@ -145,11 +193,11 @@ for (const [label, htmlPath] of builds) {
   assert.match(html, /id="settingsView"[^>]*hidden/,
     `${label}: Settings starts hidden so launch remains action-oriented`);
 
-  assert.match(html, /\.app-dock\s*\{[^}]*position:\s*fixed[^}]*bottom:\s*calc\([^)]*env\(safe-area-inset-bottom\)/s,
-    `${label}: floating dock stays above the iPhone home indicator`);
+  assert.match(html, /\.app-dock\s*\{[^}]*position:\s*fixed[^}]*bottom:\s*0;[^}]*padding:[^;]*env\(safe-area-inset-bottom\)/s,
+    `${label}: fixed bottom bar contains the iPhone home-indicator safe area`);
   assert.match(html, /body\s*\{[^}]*padding-bottom:\s*calc\([^}]*var\(--dock-space\)[^}]*env\(safe-area-inset-bottom\)/s,
     `${label}: page content reserves dock and safe-area space`);
-  assert.match(html, /\.dock-button\s*\{[^}]*min-height:\s*48px/s,
+  assert.match(html, /\.dock-button\s*\{[^}]*min-height:\s*44px/s,
     `${label}: dock buttons meet the mobile touch-target requirement`);
 
   assert.match(html, /function setActiveView\(view,[^)]*\)/,
@@ -340,8 +388,7 @@ for (const [label, htmlPath] of builds) {
     `${label}: each refresh aborts its predecessor and starts from a generation-local empty snapshot`);
   assert.match(html, /fetch\([^\n]+\{ signal:rhythmWeatherController\.signal \}\)/,
     `${label}: environmental requests use the active abort signal`);
-  assert.match(html, /function refreshForDateRollover\(now = new Date\(\)\)[\s\S]*rhythmWeatherData = null/,
-    `${label}: midnight rollover clears all time-sensitive environmental channels`);
+  assertClockReconciliation(html, label);
   assert.match(html, /function ensureCurrentRenderedDate\(now\)[\s\S]*lastRenderedDateKey !== dateKey\(now\)[\s\S]*return false/,
     `${label}: stale pre-midnight controls can be rejected before mutation`);
   assert.match(html, /function toggleHabit\(id\)[\s\S]*if \(!ensureCurrentRenderedDate\(now\)\) return/,
@@ -371,10 +418,10 @@ for (const [label, htmlPath] of builds) {
   if (label === 'mobile') {
     assert.match(html, /function createBackupPayload\(\)[\s\S]*normalizeInsightHistoryAgainstState\([\s\S]*state, false\)/,
       `${label}: backup export repairs contradictory local evidence before serializing it`);
-    assert.match(html, /const BACKUP_VERSION = 11;/, `${label}: personalized backups identify v11 while retaining lifecycle and evidence schemas`);
+    assert.match(html, /const BACKUP_VERSION = 12;/, `${label}: personalized backups identify v11 while retaining lifecycle and evidence schemas`);
     assert.match(html, /const backupInsightHistory = normalizeInsightHistory\(insightHistory, ALL_HABITS, false\)[\s\S]*insightHistory:\s*backupInsightHistory/,
       `${label}: version-9 backups retain validated evidence for active and archived habits`);
-    assert.match(html, /!\[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, BACKUP_VERSION\]\.includes\(payload\.version\)/,
+    assert.match(html, /!\[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, BACKUP_VERSION\]\.includes\(payload\.version\)/,
       `${label}: version-1 through version-8 backups remain importable`);
     assert.match(html, /payload\.version === 1 && !payload\.insightHistory\s*\?\s*normalizeInsightHistory\(null, importedAllHabits\)\s*:\s*normalizeInsightHistory\(payload\.insightHistory, importedAllHabits, true\)/,
       `${label}: evidence-free v1 imports remain empty while active and archived evidence documents migrate`);
@@ -406,7 +453,7 @@ for (const [label, htmlPath] of builds) {
   const conditionCards = plain(getConditionInsightCards(insightSeed, 10, new Date(2026, 7, 30, 12)));
   assert.deepEqual(conditionCards, [{
     id:'sun-wise', icon:'🧴', eyebrow:'Sun-wise', relevant:10, completed:8,
-    title:'You marked “Sun protection before outdoor time” complete on 8 of 10 days when UV conditions shaped your Next Wave.',
+    title:'You marked “Sun protection before outdoor time” complete on 8 of 10 days when UV conditions shaped your Next Up suggestion.',
     detail:'Observed in your history · Based on 10 past days with UV conditions',
   }], `${label}: UV insight explains its condition history without technical cue terminology`);
   assert.equal(getConditionInsightProgress({
@@ -513,8 +560,8 @@ for (const [label, htmlPath] of builds) {
     },
   };
   assert.deepEqual(plain(getWavesRiddenCard(adaptiveHistory, new Date(2026, 7, 30, 12))), {
-    id:'waves-ridden', icon:'🏄', eyebrow:'Waves ridden',
-    title:'You followed through on 1 day when conditions shaped your Next Wave.',
+    id:'waves-ridden', icon:'✅', eyebrow:'Follow-through',
+    title:'You followed through on 1 day when conditions shaped your Next Up suggestion.',
     detail:'2 suggested habits completed in the last 30 days. Most recently on Aug 30: “Sun protection before outdoor time” and “Drink water”.',
     days:1, completed:2, latestDate:'2026-08-30',
   }, `${label}: verified context-aware completions today produce one cumulative wave without duplicate inflation`);
@@ -530,8 +577,8 @@ for (const [label, htmlPath] of builds) {
     completions:{daylight:priorTimestamp + 1000},
   };
   assert.deepEqual(plain(getWavesRiddenCard(adaptiveHistory, new Date(2026, 7, 30, 12))), {
-    id:'waves-ridden', icon:'🏄', eyebrow:'Waves ridden',
-    title:'You followed through on 2 days when conditions shaped your Next Wave.',
+    id:'waves-ridden', icon:'✅', eyebrow:'Follow-through',
+    title:'You followed through on 2 days when conditions shaped your Next Up suggestion.',
     detail:'3 suggested habits completed in the last 30 days. Most recently on Aug 30: “Sun protection before outdoor time” and “Drink water”.',
     days:2, completed:3, latestDate:'2026-08-30',
   }, `${label}: the Waves ridden headline counts distinct days while detail counts distinct completed suggestions`);
@@ -539,8 +586,8 @@ for (const [label, htmlPath] of builds) {
   adaptiveHistory.days['2026-08-30'].completions = { sunscreen:adaptiveCompletedAt, meditate:adaptiveCompletedAt };
   delete adaptiveHistory.days['2026-08-30'].recommendations[1].completedAt;
   assert.deepEqual(plain(getWavesRiddenCard(adaptiveHistory, new Date(2026, 7, 30, 12))), {
-    id:'waves-ridden', icon:'🏄', eyebrow:'Waves ridden',
-    title:'You followed through on 2 days when conditions shaped your Next Wave.',
+    id:'waves-ridden', icon:'✅', eyebrow:'Follow-through',
+    title:'You followed through on 2 days when conditions shaped your Next Up suggestion.',
     detail:'2 suggested habits completed in the last 30 days. Most recently on Aug 30: “Sun protection before outdoor time”.',
     days:2, completed:2, latestDate:'2026-08-30',
   }, `${label}: one verified completion still qualifies a day and singular detail remains grammatical`);
@@ -566,8 +613,8 @@ for (const [label, htmlPath] of builds) {
     `${label}: Waves ridden refers to forecasts directly`);
   assert.match(html, /function renderAdaptiveInsights\(now = new Date\(\)\)[\s\S]*\.textContent = selected\.title[\s\S]*\.textContent = wavesRidden\.detail/,
     `${label}: adaptive card copy renders as text rather than HTML`);
-  assert.match(html, /icon:'🏄', eyebrow:'Waves ridden'/,
-    `${label}: Waves ridden preserves the approved surfer identity`);
+  assert.match(html, /icon:'✅', eyebrow:'Follow-through'/,
+    `${label}: Follow-through uses the approved completion identity`);
   assert.doesNotMatch(html, /Context-aware follow-through|high-UV days met|poor-air days still included|You adapted well|A flexible win|Rescue Swap/,
     `${label}: reporting copy avoids generalized condition and inferred-adaptation claims`);
 }

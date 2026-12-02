@@ -1,43 +1,27 @@
 # WidgetKit freshness contracts
 
-## Authority boundary
+Favorable’s JavaScript engine is the sole recommendation authority. WidgetKit reads the App Group snapshot; it does not run habit eligibility, scheduling, weather, or recommendation logic. Opening or foregrounding Favorable can recompute and republish; WidgetKit’s own reload does not generate new data.
 
-Wavelength’s JavaScript engine is the sole recommendation authority. WidgetKit validates and renders the latest App Group snapshot; it does not run habit eligibility, scheduling, weather, or recommendation logic.
+## Three distinct deadlines
 
-Opening or foregrounding Wavelength recomputes and republishes the recommendation. The extension cannot invent a newer suggestion while the containing app has not run.
+| Field | Meaning at the boundary |
+| --- | --- |
+| `nextRefreshAt` | Soft request to read again. The card does not become stale merely because this date passed. |
+| `nextWave.freshUntil` | Stop presenting the original timing claim and detail. Without a valid retention deadline, stop showing the habit. |
+| `nextWave.retainUntil` | Optional hard deadline for showing the last-suggested identity. At this date, show progress only. |
 
-## Soft refresh and hard expiry
+`expiresAt` (local midnight) still expires the whole snapshot. Dates are exclusive; `nextRefreshAt <= freshUntil <= expiresAt`. If present, `retainUntil` must be later than `freshUntil` and no later than `expiresAt`. WidgetKit schedules entries at the context/habit boundaries and at midnight; the OS controls when they are rendered and when a reload runs.
 
-The schema-v1 snapshot separates two timing concepts:
+## What the producer may retain
 
-- `nextRefreshAt` is a soft opportunity for WidgetKit to request newer data. Crossing it does not invalidate otherwise trustworthy guidance.
-- `nextWave.freshUntil` is the hard semantic deadline. Once reached, the medium widget fails closed to recovery while valid same-day progress can continue powering `systemSmall`.
+The existing semantic/context deadline still includes the applicable phase, observed-source and transient-cue boundaries. Forecast copy also stops when its source expires, the cited comparison starts, the cited interval ends, or the current forecast hour ends, as applicable. The earlier bound wins. These values are app-authored; recommendation metadata and forecast evidence never enter the snapshot.
 
-Swift requires `freshUntil >= nextRefreshAt` and `freshUntil <= expiresAt`. Timeline policy considers all three dates, but recovery begins only at `freshUntil` or when the snapshot is otherwise invalid.
+A last-suggested identity may cross a phase or context deadline only for an already selected, open, ordinary habit with an indoor/either setting, no environmental rhythm or daylight constraint, and no alternate-version dependency. The selected habit's effective time window, authored full-fit cutoff and local midnight still apply. Outdoor, solar, environmental, closing and transient guidance are not extended. The retained presentation has the original title, target and icon, labeled **Last suggested**, with no stale detail or “now” claim.
 
-## JavaScript-authored semantic deadlines
+When a newer publication has no eligible habit, or the selected habit is now missing from the scheduled rows or marked complete, the widget does not reuse an older record or select a replacement. Completion and archive changes are known only when published to the App Group. There is no promise of new weather or independent background re-evaluation. Extending environment-dependent habits would require a separate, explicit safety policy; this candidate does not do it.
 
-Recommendation results may carry non-enumerable `recommendationBoundaryAt` and `recommendationSourceFreshUntil` metadata while JavaScript authors the snapshot. These internal fields never enter the schema-v1 allowlist. JavaScript derives `freshUntil` from the earliest applicable hard bound:
+## Empty state and compatibility
 
-- Forecast-dependent guidance: the validated 90-minute forecast-copy limit.
-- Completion cue: 15 minutes after the source completion.
-- Progress-pause cue: 60 minutes after the last interaction. An active cooldown caps the published guidance even when it temporarily rotates selection to a different habit.
-- Urgent or closing guidance: the actual meaningful closing boundary.
-- Ordinary guidance: the earliest relevant recommendation-phase transition across all open habits, not only the habit currently displayed.
-- Quiet Moment: the earliest point when an open habit becomes eligible or timely.
-- All states: local midnight is the absolute cap.
+Both families use progress (or **Progress unavailable** if the snapshot itself is invalid or missing), without any open-app CTA. The placeholder does not invent a habit or progress count. The medium widget's **View habit** affordance is only for an actual habit; default widget tap-to-open is unchanged.
 
-Observed environmental conditions retain their existing source-specific hard limits. When daylight or AQI affects eligibility or selection, the result carries the corresponding observed-source deadline even if the displayed recommendation uses generic or Quiet Moment copy. When several hard bounds apply, the earliest trustworthy deadline wins.
-
-## Recovery behavior
-
-Recovery is reserved for a missing, malformed, unsupported, wrong-day, expired, or semantically stale recommendation. The medium card uses the same rounded-tile visual grammar as normal Next Wave states:
-
-- Headline: **Open Wavelength**
-- Detail: **Open the app for an updated suggestion.**
-
-The copy avoids implying that a manual refresh gesture is necessary.
-
-## Deferred enhancement
-
-A versioned, app-authored timeline of future recommendations could reduce recovery further when the app has not run. It is intentionally deferred because it would require future-entry invalidation, completion reconciliation, weather handling, and a broader schema contract.
+This is an additive schema-v1 field. A new reader treats old snapshots without `retainUntil` as expiring at their original context deadline. A supporting incomplete habit row is required for retention. An old reader ignores the optional field and continues to stop at `freshUntil`. App Group, filename, bridge schema check and size limit are unchanged.

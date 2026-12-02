@@ -1,6 +1,18 @@
-# Wavelength Mobile — iPhone deployment target
+# Favorable — iPhone-first habit tracker
 
-This folder is the iPhone-first, installable version of Wavelength and the sole visual-design target. The legacy desktop HTML file at `../friday_app_2026-07-12.html` remains a byte-identical compatibility mirror, not a separately maintained interface.
+This folder is the iPhone-first, installable version of Wavelength and the sole visual-design target. The tracked file `tests/fixtures/friday_app_2026-07-12.html` is a byte-identical compatibility mirror, not a separately maintained interface.
+
+### Favorable web release (v53)
+
+Favorable keeps the existing Pages URL and local data identifiers. The web update introduces the new name and artwork, an updated Home / Insights / Settings dock, and a common recommendation and timing editor for shipped and custom habits. Backups exported by this version use format 12; formats 1–11 remain importable. Export a backup before changing installs or going back to an older version.
+
+The optional read-only `systemMedium` iOS widget renders Next Up guidance, or daily progress when no usable suggestion remains. GitHub Pages publishes the web app only; this source tree does not distribute a native build.
+
+### Development and verification
+
+Use the Node and npm versions in `.nvmrc` and `package.json`. Run `npm ci`, `npm run native:web`, then `npm test` from the checkout root. `npm run test:pages` uses an isolated Chromium profile and serves the real `/wavelength-mobile/` route; set `WAVELENGTH_BROWSER` to use a local Chromium executable, or run `npm run browser:install` for the pinned Chrome for Testing fallback. The production HTML and its tracked mirror are byte-identical. See `tests/fixtures/README.md` for the independent historical selector fixture.
+
+The following sections document earlier releases and may use their previous name, UI labels and backup formats.
 
 ### Shared habit fields: release v51
 

@@ -24,7 +24,16 @@ let browser;
     if (message.type() === 'error') runtimeErrors.push(`console: ${message.text()}`);
   });
 
+  await page.emulateTimezone('America/New_York');
   await page.evaluateOnNewDocument(() => {
+    // Explicitly synthetic provider observations at the controlled device clock.
+    const RealDate = Date;
+    const clock = new RealDate('2026-09-30T08:00:00-04:00').getTime();
+    const startedAt = RealDate.now();
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [clock + RealDate.now() - startedAt])); }
+      static now() { return clock + RealDate.now() - startedAt; }
+    };
     window.__forecastFetchCount = 0;
     Object.defineProperty(navigator, 'geolocation', {
       configurable:true,
@@ -35,19 +44,19 @@ let browser;
       if (url.includes('api.open-meteo.com/v1/forecast')) {
         window.__forecastFetchCount += 1;
         return new Response(JSON.stringify({
-          current:{ apparent_temperature:84, uv_index:1, is_day:1 },
+          current:{ time:'2026-09-30T08:00', apparent_temperature:84, uv_index:1, is_day:1 },
           hourly:{
             time:['2026-09-30T08:00','2026-09-30T09:00','2026-09-30T10:00'],
             apparent_temperature:[80,81,82], uv_index:[1,2,3], is_day:[1,1,1],
             precipitation_probability:[20,65,80],
           },
-          daily:{ sunrise:['2026-08-31T06:58'], sunset:['2026-08-31T19:42'] },
+          daily:{ time:['2026-09-30'], sunrise:['2026-09-30T06:58'], sunset:['2026-09-30T19:42'] },
           timezone:'America/New_York',
         }), { status:200, headers:{ 'Content-Type':'application/json' } });
       }
       if (url.includes('air-quality-api.open-meteo.com')) {
         return new Response(JSON.stringify({
-          current:{ us_aqi:43 },
+          current:{ time:'2026-09-30T08:00', us_aqi:43 },
           hourly:{ time:['2026-09-30T09:00','2026-09-30T08:00'], us_aqi:[55,45] },
           timezone:'America/New_York',
         }), {
@@ -137,7 +146,7 @@ let browser;
     habitId:'floss',
     eyebrow:'An easy next step',
     title:'Floss', targetLabel:'',
-    detail:'Breakfast is done. Take two minutes to floss.',
+    detail:'Have a balanced breakfast is done. A good moment for Floss.',
     persisted:null,
   }, 'checking breakfast surfaces the approved session-only Floss cue');
   await page.evaluate(() => {
@@ -148,6 +157,7 @@ let browser;
     delete floss.unit;
     renderHabits(new Date());
     focusNextWaveHabit('floss', new Date());
+    recentNextWaveProgressCue = { pauses:[{ habitId:'hydrate', dateKey:dateKey(new Date()), actedAt:Date.now() - 1000 }] };
     adjustMeasuredHabit('floss', 1);
   });
   const partialFloss = await page.evaluate(() => ({
@@ -155,12 +165,18 @@ let browser;
     suggestedId:document.getElementById('nextWaveAction')?.dataset.habitId || null,
     title:document.getElementById('nextWaveTitle')?.textContent,
     cue:recentNextWaveProgressCue,
+    now:Date.now(),
   }));
   assert.equal(partialFloss.progress, 1, 'the count increment remains incomplete at 1/2');
   assert.equal(partialFloss.suggestedId, null, 'the only just-acted-on count habit pauses rather than persisting');
   assert.equal(partialFloss.title, 'Nice work taking a step.');
-  assert.equal(partialFloss.cue.habitId, 'floss');
-  assert.ok(Date.now() - partialFloss.cue.actedAt < 5_000, 'partial progress starts a fresh cooldown');
+  assert.ok(Array.isArray(partialFloss.cue.pauses));
+  assert.deepEqual(partialFloss.cue.pauses.map(cue => cue.habitId).sort(), ['floss','hydrate'], 'an independent peer pause survives the count increment');
+  const flossPause = partialFloss.cue.pauses.find(cue => cue.habitId === 'floss');
+  assert.ok(flossPause, 'partial progress retains the affected habit in the pause array');
+  assert.ok(partialFloss.now - flossPause.actedAt >= 0 && partialFloss.now - flossPause.actedAt < 5_000, 'partial progress starts a fresh cooldown');
+  assert.equal(await page.evaluate(cue => isNextWaveProgressCueActive(cue, new Date(cue.actedAt + 60 * 60000)), flossPause), true);
+  assert.equal(await page.evaluate(cue => isNextWaveProgressCueActive(cue, new Date(cue.actedAt + 60 * 60000 + 1)), flossPause), false);
 
   await page.evaluate(() => adjustMeasuredHabit('floss', 1));
   assert.equal(await page.evaluate(() => recentCompletionCue), null, 'completing Floss clears the meal cue');
@@ -192,10 +208,13 @@ let browser;
     const veryLate = getNextWaveSuggestion(DEFAULT_HABITS, doneFor(at2300, idsExcept(['beach'])), {}, at2300, { aqi:43, isDay:0, sunrise:'6:58 AM', sunset:'7:42 PM' });
     const at2205 = fixed(22, 5);
     const missedBedtime = getNextWaveSuggestion(DEFAULT_HABITS, doneFor(at2205, idsExcept(['sleep'])), {}, at2205, { isDay:0 });
+    // Legacy phase-policy probes retain their authored display target explicitly.
+    const mobilityHabits = DEFAULT_HABITS.map(habit => habit.id === 'stretch'
+      ? { ...habit, targetLabel:'10 min' } : habit);
     const at1300 = fixed(13);
-    const mobilityFlexible = getNextWaveSuggestion(HABITS, doneFor(at1300, idsExcept(['stretch'])), {}, at1300, { isDay:1 });
+    const mobilityFlexible = getNextWaveSuggestion(mobilityHabits, doneFor(at1300, idsExcept(['stretch'])), {}, at1300, { isDay:1 });
     const at2109 = fixed(21, 9);
-    const mobilityLate = getNextWaveSuggestion(HABITS, doneFor(at2109, idsExcept(['stretch'])), {}, at2109, { isDay:0 });
+    const mobilityLate = getNextWaveSuggestion(mobilityHabits, doneFor(at2109, idsExcept(['stretch'])), {}, at2109, { isDay:0 });
     state.done[dateKey(at2000)] = Object.fromEntries(idsExcept(['beach']).map(id => [id, true]));
     rhythmWeatherData = {
       ...rhythmWeatherData,
@@ -226,6 +245,7 @@ let browser;
         eyebrow:document.getElementById('nextWaveEyebrow').textContent,
         title:document.getElementById('nextWaveTitle').textContent,
         detail:document.getElementById('nextWaveDetail').textContent,
+        actionHidden:document.getElementById('nextWaveAction').hidden,
       },
     };
   });
@@ -263,9 +283,10 @@ let browser;
     habitId:'stretch', category:'morning', icon:'🧘', reason:'late-form', eyebrow:'Keep it gentle',
     title:'Mobility', detail:'A lighter session can still work tonight.', action:'View habit', targetLabel:'10 min',
   });
-  assert.equal(contextResults.rendered.eyebrow, 'Adapt tonight');
-  assert.equal(contextResults.rendered.title, 'Outdoor walk or movement');
-  assert.match(contextResults.rendered.detail, /gentle indoor movement/i);
+  assert.equal(contextResults.rendered.eyebrow, 'A quiet moment');
+  assert.equal(contextResults.rendered.title, 'Nothing stands out right now.');
+  assert.equal(contextResults.rendered.detail, 'You still have 1 habit open today.');
+  assert.equal(contextResults.rendered.actionHidden,true,'live runtime retires fallback without making the dark outdoor habit available');
 
   await page.evaluate(() => {
     window.scrollTo(0, 0);
@@ -277,9 +298,10 @@ let browser;
     documentWidth:document.documentElement.scrollWidth,
     viewportWidth:window.innerWidth,
     actionHeight:document.getElementById('nextWaveAction').getBoundingClientRect().height,
+    actionHidden:document.getElementById('nextWaveAction').hidden,
   }));
   assert.ok(layout.documentWidth <= layout.viewportWidth, 'contextual Next Wave has no horizontal overflow');
-  assert.ok(layout.actionHeight >= 40, 'View habit action retains its touch target');
+  assert.ok(layout.actionHidden || layout.actionHeight >= 40, 'Visible View habit actions retain their touch target; quiet state has no false action');
 
   const forecastResults = await page.evaluate(() => {
     const fixed = (hour, minute = 0) => new Date(2026, 8, 30, hour, minute, 0, 0);
@@ -512,9 +534,9 @@ let browser;
     };
   });
   assert.deepEqual(renderedMobility, {
-    eyebrow:'Keep it gentle',
+    eyebrow:'Still fits today',
     title:'Mobility', targetLabel:'10 min',
-    detail:'A lighter session can still work tonight.',
+    detail:'There’s still room for this today.',
     habitId:'stretch',
     habitTitle:'Mobility',
     documentWidth:390,

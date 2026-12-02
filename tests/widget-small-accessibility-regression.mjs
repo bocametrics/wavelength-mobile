@@ -17,7 +17,7 @@ assert.match(accessible,/ProgressView\(value:\s*progressFraction\(progress\)\)[\
 assert.doesNotMatch(accessible,/Circle\(\)|ZStack\s*\{/,'accessible caption must not overlay a ring');
 assert.doesNotMatch(accessible,/\.dynamicTypeSize\(|\.font\(\.system\(size:/,'do not cap system text-size preferences or hardcode a smaller accessible font');
 assert.match(source,/@ScaledMetric\(relativeTo:\s*\.title3\)\s*private var recommendationTitleSize:\s*CGFloat\s*=\s*19\b/,'all medium titles retain the approved uniform scaled font');
-const medium=source.slice(source.indexOf('private func nextWaveView'),source.indexOf('private var nextWaveUnavailableView'));
+const medium=source.slice(source.indexOf('private func nextWaveView'),source.indexOf('private func progressView'));
 assert.match(medium,/Text\(nextWave\.title\)[\s\S]*?\.lineLimit\(1\)[\s\S]*?\.truncationMode\(\.tail\)/);
 const title=medium.slice(medium.indexOf('Text(nextWave.title)'),medium.indexOf('if !nextWave.targetLabel.isEmpty'));
 assert.doesNotMatch(title,/minimumScaleFactor|layoutPriority\(1\)/,'medium font and qualifier width repair must not regress');

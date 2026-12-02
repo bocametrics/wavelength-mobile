@@ -27,6 +27,36 @@ function collectErrors(page) {
   const page = await browser.newPage();
   await page.setViewport({ width:390, height:844, deviceScaleFactor:3, isMobile:true, hasTouch:true });
   const runtimeErrors = collectErrors(page);
+  await page.emulateTimezone('America/New_York');
+  await page.evaluateOnNewDocument(() => {
+    // Explicitly synthetic provider fixtures, never live environmental evidence.
+    const RealDate = Date;
+    window.__clock = new RealDate('2026-10-25T12:00:00-04:00').getTime();
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [window.__clock])); }
+      static now() { return window.__clock; }
+    };
+  });
+  await page.evaluateOnNewDocument(() => {
+    window.__synthetic = { uv:1, feel:96, aqi:43, first:'weather' };
+    Object.defineProperty(navigator, 'geolocation', { configurable:true, value:{ getCurrentPosition(success) {
+      success({ coords:{ latitude:26.7153, longitude:-80.0534 } });
+    } } });
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async input => {
+      const url = String(input), f = window.__synthetic;
+      const aqi = url.includes('air-quality-api.open-meteo.com');
+      const weather = url.includes('api.open-meteo.com/v1/forecast');
+      if (!aqi && !weather) return originalFetch(input);
+      if ((aqi ? 'aqi' : 'weather') !== f.first) await new Promise(resolve => setTimeout(resolve, 25));
+      const time = `2026-10-25T${String(new Date().getHours()).padStart(2,'0')}:00`, timezone = 'America/New_York';
+      return new Response(JSON.stringify(aqi ? { timezone, current:{ time, us_aqi:f.aqi } } : {
+        timezone, current:{ time, apparent_temperature:f.feel, uv_index:f.uv, is_day:1 },
+        daily:{ time:['2026-10-25'], sunrise:['2026-10-25T06:58'], sunset:['2026-10-25T19:42'] },
+      }), { status:200, headers:{ 'Content-Type':'application/json' } });
+    };
+  });
+
 
   await page.goto(URL, { waitUntil:'networkidle0' });
   await page.evaluate(() => localStorage.clear());
@@ -47,7 +77,7 @@ function collectErrors(page) {
     documentWidth:document.documentElement.scrollWidth,
     cardHeights:[...document.querySelectorAll('.habit')].map(card => Math.round(card.getBoundingClientRect().height)),
   }));
-  assert.equal(neutral.heading, '🌊 Your next wave');
+  assert.equal(neutral.heading, '🧭 Next Up');
   assert.ok(neutral.title.length > 0);
   assert.ok(neutral.detail.length > 0);
   assert.equal(neutral.actionHidden, false);
@@ -55,7 +85,7 @@ function collectErrors(page) {
   assert.ok(neutral.cardHeights.every(height => height === 104), JSON.stringify(neutral.cardHeights));
   assert.equal(await page.evaluate(() => !!document.querySelector('#insightSunrise, #insightHeat, .insight-grid')), false);
 
-  const mergeOrders = await page.evaluate(() => {
+  const mergeOrders = await page.evaluate(async () => {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
     const key = dateKey(now);
@@ -70,20 +100,40 @@ function collectErrors(page) {
       snapshot:{ ...rhythmWeatherData },
     });
     rhythmWeatherData = null;
-    updateRhythmAnchors({ uv:1, feel:96, sunrise:'6:58 AM', sunset:'7:42 PM' }, now);
-    updateRhythmAnchors({ aqi:43 }, now);
+    window.__synthetic.first = 'weather';
+    await renderInsights(now);
     const forecastFirst = capture();
     rhythmWeatherData = null;
-    updateRhythmAnchors({ aqi:43 }, now);
-    updateRhythmAnchors({ uv:1, feel:96, sunrise:'6:58 AM', sunset:'7:42 PM' }, now);
+    window.__synthetic.first = 'aqi';
+    await renderInsights(now);
     const aqiFirst = capture();
     return { forecastFirst, aqiFirst };
   });
   assert.deepEqual(mergeOrders.forecastFirst, mergeOrders.aqiFirst);
   assert.equal(mergeOrders.forecastFirst.title, 'Outdoor walk or movement');
-  assert.equal(mergeOrders.forecastFirst.detail, 'Good air quality · AQI 43');
+  assert.equal(mergeOrders.forecastFirst.detail, 'AQI 43 · Good air quality.');
+  const provenance = await page.evaluate(() => {
+    const now = new Date();
+    const beach = HABITS.find(habit => habit.id === 'beach');
+    const valid = JSON.parse(JSON.stringify(rhythmWeatherData));
+    const active = data => getAuthoredHabitCueState(beach.rhythm, 'outdoor', now, data).active;
+    const results = { valid:active(valid), ready:rhythmWeatherReadyGeneration === rhythmWeatherGeneration };
+    for (const name of ['missing','stale','future','timezone','day','value']) {
+      const data = JSON.parse(JSON.stringify(valid));
+      const source = data.authoredCueSources.aqi;
+      if (name === 'missing') delete data.authoredCueSources.aqi;
+      if (name === 'stale') source.observedAt = now.getTime() - FORECAST_COPY_MAX_AGE_MS - 1;
+      if (name === 'future') source.observedAt = now.getTime() + 1;
+      if (name === 'timezone') source.timezone = 'UTC';
+      if (name === 'day') source.dayKey = '2026-10-24';
+      if (name === 'value') source.value += 1;
+      results[name] = active(data);
+    }
+    return results;
+  });
+  assert.deepEqual(provenance, { valid:true, ready:true, missing:false, stale:false, future:false, timezone:false, day:false, value:false });
 
-  const safety = await page.evaluate(() => {
+  const safety = await page.evaluate(async () => {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
     const key = dateKey(now);
@@ -95,6 +145,11 @@ function collectErrors(page) {
       const suggestion = getNextWaveSuggestion(HABITS, state.done, state.progress, now, rhythmWeatherData);
       return {
         reason:suggestion.reason,
+        habitId:suggestion.habitId,
+        aqi:rhythmWeatherData.aqi,
+        outdoorFit:getHabitRecommendationFit(beach,now,rhythmWeatherData),
+        versions:beach.context.versions || null,
+        ready:rhythmWeatherReadyGeneration === rhythmWeatherGeneration,
         title:document.getElementById('nextWaveTitle').textContent,
         detail:document.getElementById('nextWaveDetail').textContent,
       };
@@ -104,19 +159,22 @@ function collectErrors(page) {
     beach.rhythm = { type:'aqi-below', threshold:150 };
     rhythmWeatherData = null;
     renderHabits(now);
-    updateRhythmAnchors({ aqi:121, uv:1 }, now);
+    Object.assign(window.__synthetic, { aqi:121, uv:1 });
+    await renderInsights(now);
     const loose150 = capture();
 
     beach.rhythm = { type:'aqi-below', threshold:200 };
     rhythmWeatherData = null;
     renderHabits(now);
-    updateRhythmAnchors({ aqi:160, uv:1 }, now);
+    Object.assign(window.__synthetic, { aqi:160, uv:1 });
+    await renderInsights(now);
     const loose200 = capture();
 
     beach.rhythm = { type:'aqi-below', threshold:50 };
     rhythmWeatherData = null;
     renderHabits(now);
-    updateRhythmAnchors({ aqi:78, uv:1 }, now);
+    Object.assign(window.__synthetic, { aqi:78, uv:1 });
+    await renderInsights(now);
     const strict50 = capture();
 
     state.done[key] = { sunscreen:true };
@@ -124,7 +182,8 @@ function collectErrors(page) {
     daylight.rhythm = null;
     rhythmWeatherData = null;
     renderHabits(now);
-    updateRhythmAnchors({ aqi:43, uv:1, sunrise:'7:00 AM' }, now);
+    Object.assign(window.__synthetic, { aqi:43, uv:1 });
+    await renderInsights(now);
     const daylightOptOut = capture();
 
     beach.rhythm = originalBeachRhythm;
@@ -134,13 +193,20 @@ function collectErrors(page) {
     rhythmWeatherData = null;
     saveState();
     renderHabits(now);
-    updateRhythmAnchors({ aqi:43, uv:4, feel:96, sunrise:'6:58 AM', sunset:'7:42 PM' }, now);
+    Object.assign(window.__synthetic, { aqi:43, uv:4, feel:96 });
+    await renderInsights(now);
     return { loose150, loose200, strict50, daylightOptOut };
   });
-  assert.equal(safety.loose150.title, 'Outdoor walk or movement');
-  assert.equal(safety.loose150.detail, 'AQI 121 · Move indoors if you’re sensitive.');
-  assert.equal(safety.loose200.title, 'Outdoor walk or movement');
-  assert.equal(safety.loose200.detail, 'AQI 160 · Move indoors today.');
+  for (const [name,aqi,reason] of [['loose150',121,'poor-air-sensitive'],['loose200',160,'poor-air']]) {
+    const observed=safety[name];
+    assert.notEqual(observed.habitId,'beach','unsafe outdoor work cannot be a retired indoor alternative');
+    assert.notEqual(observed.reason,'aqi-adapt');
+    assert.doesNotMatch(observed.detail,/indoor activity/);
+    assert.equal(observed.outdoorFit.eligible,false);
+    assert.equal(observed.outdoorFit.reason,reason);
+    assert.equal(observed.versions,null);
+    assert.deepEqual([observed.aqi,observed.ready],[aqi,true]);
+  }
   assert.notEqual(safety.strict50.reason, 'aqi-opportunity');
   assert.doesNotMatch(safety.strict50.detail, /AQI/);
   assert.notEqual(safety.daylightOptOut.reason, 'sunrise-light');
@@ -173,7 +239,7 @@ function collectErrors(page) {
   }, {
     eyebrow:'Suggested now',
     title:'Outdoor walk or movement', targetLabel:'',
-    detail:'Good air quality · AQI 43',
+    detail:'AQI 43 · Good air quality.',
     icon:'🌊',
     habitId:'beach',
     actionHeight:40,
@@ -216,21 +282,25 @@ function collectErrors(page) {
   assert.equal(jump.scrollBehavior, 'auto');
   await page.screenshot({ path:path.join(SHOT_DIR, 'wavelength-next-wave-focus.png') });
 
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const now = new Date();
     now.setHours(8, 0, 0, 0);
+    window.__clock = now.getTime();
     const key = dateKey(now);
     state.done[key] = { sunscreen:true, daylight:true, beach:true };
     state.progress[key] = {};
     saveState();
     renderHabits(now);
   });
+  await page.evaluate(async () => { await renderInsights(new Date()); });
   await page.waitForFunction(() => document.getElementById('nextWaveTitle').textContent === 'Drink water');
   const advanced = await page.evaluate(() => {
     const title = document.getElementById('nextWaveTitle');
     const target = document.getElementById('nextWaveTarget');
     return {
       title:title.textContent,
+      reason:getNextWaveSuggestion(HABITS,state.done,state.progress,new Date(),rhythmWeatherData).reason,
+      feel:rhythmWeatherData.feel,
       titleOverflow:title.scrollWidth > title.clientWidth,
       target:{
         label:target?.textContent || '',
@@ -244,9 +314,11 @@ function collectErrors(page) {
   });
   assert.deepEqual(advanced, {
     title:'Drink water',
+    reason:'heat-hydrate',
+    feel:96,
     titleOverflow:false,
     target:{ label:'16 oz', hidden:false, overflow:false },
-    detail:'Feels like 96°F · Extra water may help',
+    detail:'Drink extra water',
     habitId:'hydrate',
     walkDone:true,
   });
@@ -255,6 +327,7 @@ function collectErrors(page) {
   await page.evaluate(() => {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
+    window.__clock = now.getTime();
     const key = dateKey(now);
     const custom = HABITS.find(habit => habit.id === 'meditate');
     custom.text = '<img id="next-wave-injection" src=x onerror=alert(1)>';
@@ -272,7 +345,7 @@ function collectErrors(page) {
   assert.equal(safeCustomText.title, '<img id="next-wave-injection" src=x onerror=alert(1)>');
   assert.equal(safeCustomText.injectedNode, false);
 
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     HABITS.find(habit => habit.id === 'meditate').text = 'Meditate';
     const now = new Date();
     now.setHours(12, 0, 0, 0);
@@ -281,9 +354,10 @@ function collectErrors(page) {
     state.progress[key] = {};
     saveState();
     renderHabits(now);
-    updateRhythmAnchors({ aqi:121, uv:1, feel:72 }, now);
+    Object.assign(window.__synthetic, { aqi:121, uv:1, feel:72 });
+    await renderInsights(now);
   });
-  await page.waitForFunction(() => document.getElementById('nextWaveDetail').textContent.includes('Move indoors'));
+  await page.waitForFunction(() => document.getElementById('nextWaveAction').dataset.habitId !== 'beach');
   const unfavorable = await page.evaluate(() => ({
     eyebrow:document.getElementById('nextWaveEyebrow').textContent,
     title:document.getElementById('nextWaveTitle').textContent,
@@ -291,12 +365,11 @@ function collectErrors(page) {
     detail:document.getElementById('nextWaveDetail').textContent,
     habitId:document.getElementById('nextWaveAction').dataset.habitId,
   }));
-  assert.deepEqual(unfavorable, {
-    eyebrow:'Adapt today',
-    title:'Outdoor walk or movement', targetLabel:'',
-    detail:'AQI 121 · Move indoors if you’re sensitive.',
-    habitId:'beach',
-  });
+  assert.notEqual(unfavorable.habitId,'beach','poor-air outdoor habit is no longer disguised as an indoor fallback');
+  assert.notEqual(unfavorable.eyebrow,'Indoor alternative');
+  assert.ok(unfavorable.detail.length>0);
+  assert.doesNotMatch(unfavorable.detail,/indoor activity/);
+  assert.equal(await page.evaluate(()=>{const now=new Date();now.setHours(12,0,0,0);return getHabitRecommendationFit(HABITS.find(h=>h.id==='beach'),now,rhythmWeatherData).eligible;}),false);
 
   await page.evaluate(() => {
     const now = new Date();
@@ -368,12 +441,12 @@ function collectErrors(page) {
       const day = dateKey(now);
       const hour = String(now.getHours()).padStart(2, '0');
       if (String(url).includes('air-quality')) {
-        return { current:{ us_aqi:43 }, hourly:{ time:[`${day}T${hour}:00`], us_aqi:[43] }, timezone:Intl.DateTimeFormat().resolvedOptions().timeZone };
+        return { current:{ time:`${day}T${hour}:00`, us_aqi:43 }, hourly:{ time:[`${day}T${hour}:00`], us_aqi:[43] }, timezone:Intl.DateTimeFormat().resolvedOptions().timeZone };
       }
       return {
-        current:{ apparent_temperature:72, uv_index:1, is_day:1 },
+        current:{ time:`${day}T${hour}:00`, apparent_temperature:72, uv_index:1, is_day:1 },
         hourly:{ time:[`${day}T${hour}:00`], apparent_temperature:[72], uv_index:[1], is_day:[1], precipitation_probability:[20] },
-        daily:{ sunrise:[`${day}T06:58`], sunset:[`${day}T19:42`] },
+        daily:{ time:[day], sunrise:[`${day}T06:58`], sunset:[`${day}T19:42`] },
         timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
       };
     };

@@ -1,0 +1,25 @@
+{
+  "package": "@capacitor/local-notifications",
+  "version": "8.3.1",
+  "source": "ios/Sources/LocalNotificationsPlugin/LocalNotificationsPlugin.swift",
+  "beforeSha256": "d923157a6e8522dab046c43b773b4a2b149d19ff98902e9caf40778e83a7d2d4",
+  "afterSha256": "d1d6343ba4aad940c8b698a78f6ccc265438fc556d856c7c4b36ff8e9ccf1b0e",
+  "replacements": [
+    {
+      "before": "    @objc func schedule(_ call: CAPPluginCall) {\n        ensureAuthorization",
+      "after": "    @objc func schedule(_ call: CAPPluginCall) {\n        // App-owned reconciliation must never implicitly prompt for permission.\n        if call.getBool(\"noPrompt\") == true {\n            UNUserNotificationCenter.current().getNotificationSettings { settings in\n                guard settings.authorizationStatus == .authorized else {\n                    self.reject(call, .notificationsDisabled)\n                    return\n                }\n                self.performSchedule(call, onlyExisting: false)\n            }\n            return\n        }\n        ensureAuthorization"
+    },
+    {
+      "before": "        var ids = [String]()\n\n        for notification in notifications {",
+      "after": "        var requests = [UNNotificationRequest]()\n\n        // Validate the whole batch before adding any requests.\n        for notification in notifications {"
+    },
+    {
+      "before": "            let center = UNUserNotificationCenter.current()\n            center.add(request) { [weak self] (error: Error?) in\n                if let theError = error {\n                    CAPLog.print(theError.localizedDescription)\n                    self?.reject(call, .scheduleFailed, theError)\n                }\n            }\n\n            ids.append(request.identifier)\n        }\n\n        let ret = ids.map({ (id) -> JSObject in\n            return [\n                \"id\": Int(id) ?? -1\n            ]\n        })\n        call.resolve([\n            \"notifications\": ret\n        ])\n    }\n",
+      "after": "            requests.append(request)\n        }\n\n        let center = UNUserNotificationCenter.current()\n        let group = DispatchGroup()\n        let errorLock = NSLock()\n        var firstError: Error?\n        for request in requests {\n            group.enter()\n            center.add(request) { error in\n                if let error = error {\n                    errorLock.lock()\n                    if firstError == nil { firstError = error }\n                    errorLock.unlock()\n                }\n                group.leave()\n            }\n        }\n        group.notify(queue: .main) {\n            errorLock.lock()\n            let error = firstError\n            errorLock.unlock()\n            if let error = error {\n                self.reject(call, .scheduleFailed, error)\n                return\n            }\n            let ret = requests.map { request -> JSObject in\n                return [\"id\": Int(request.identifier) ?? -1]\n            }\n            call.resolve([\"notifications\": ret])\n        }\n    }\n"
+    },
+    {
+      "before": "return UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: true)",
+      "after": "return UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: schedule[\"repeats\"] as? Bool ?? true)"
+    }
+  ]
+}
