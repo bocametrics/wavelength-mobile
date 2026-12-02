@@ -1,6 +1,6 @@
 {
   "appId": "com.bocametrics.wavelength",
-  "appName": "Wavelength",
+  "appName": "Favorable",
   "webDir": "www",
   "plugins": {
     "LocalNotifications": {

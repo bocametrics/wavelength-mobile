@@ -245,14 +245,19 @@ for (const [label, htmlPath] of builds) {
     `${label}: every shipped default has an explicit system identity independent of parameters`);
   assert.match(html, /const isSystem = SYSTEM_HABIT_IDS\.has\(h\.id\);[\s\S]*?class="eh-identity-row eh-system-title"[\s\S]*?<span class="eh-system-name"><textarea class="eh-text" rows="1" readonly aria-label="Habit name">/,
     `${label}: every system habit title uses the shared read-only identity field, not only parameterized habits`);
-  assert.match(html, /class="eh-system-notice"[\s\S]*?Wavelength habit[\s\S]*?Some fields are managed by Wavelength and can’t be edited\./,
+  assert.match(html, /class="eh-system-notice"[\s\S]*?Favorable habit[\s\S]*?Some fields are managed by Favorable and can’t be edited\./,
     `${label}: managed system restrictions are explained without tapping disabled controls`);
-  assert.match(html, /<div class="eh-rhythm-block\$\{isSystem \? ' eh-system-anchor' : ''\}">[\s\S]*?Habit cue[\s\S]*?class="eh-rhythm"[^>]*\$\{isSystem \? 'disabled' : ''\}/,
-    `${label}: system cues stay visible with a disabled shared selector`);
-  assert.match(html, /class="eh-rhythm-threshold" \$\{isSystem \? 'readonly' : ''\}/,
-    `${label}: system cue thresholds are read-only`);
-  assert.match(html, /class="eh-rhythm-note"[^>]*\$\{isSystem \? 'readonly' : ''\}/,
-    `${label}: system cue messages are read-only`);
+  const editor = extractFunction(html, 'renderHabitEditorForm');
+  const cueSelect = editor.match(/<select[^>]*class="eh-rhythm"[^>]*>/)?.[0];
+  assert.ok(cueSelect, `${label}: common cue selector is rendered`);
+  assert.doesNotMatch(cueSelect, /disabled|readonly/, `${label}: system and custom cues share an editable selector`);
+  const threshold = editor.match(/<input class="eh-rhythm-threshold"[^>]*>/)?.[0];
+  assert.ok(threshold, `${label}: common cue threshold is rendered`);
+  assert.doesNotMatch(threshold, /readonly|disabled/, `${label}: cue thresholds are editable`);
+  assert.match(editor, /class="eh-rhythm-note"/, `${label}: cue messages remain visible`);
+  assert.doesNotMatch(editor, /class="eh-rhythm-note"[^>]*(?:readonly|disabled)/, `${label}: common cue messages are editable`);
+  assert.match(editor, /<select class="eh-setting" \$\{h\.id === 'beach' \? 'disabled aria-describedby="habitLocationHelp"' : ''\}/, `${label}: only intrinsic outdoor location is readonly; peers remain editable`);
+  assert.match(editor, /This Favorable habit is designed for outdoor activity/);
   assert.match(html, /const existingOverrides = loadCustomHabits\(\) \|\| \{\};[\s\S]*?const hasGrandfatheredTitle = isSystem[\s\S]*?parseLegacySystemHabitTitle\(id, existingText\) === null;[\s\S]*?if \(!isSystem && text !== def\.text\) changes\.text = text;[\s\S]*?else if \(hasGrandfatheredTitle\) changes\.text = existingText;/,
     `${label}: Manage saves retain every existing unrecognized system title, including unparameterized defaults`);
 

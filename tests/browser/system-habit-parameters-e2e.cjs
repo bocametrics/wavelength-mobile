@@ -35,14 +35,12 @@ let browser;
   const assertTimeEditor = async (name, time, label = 'Wake time') => {
     assert.deepEqual(await page.$eval('#habitEditorBody .edit-habit', row => {
       const name = row.querySelector('.eh-system-name .eh-text');
-      const time = row.querySelector('.eh-param-targetTime');
-      return {
-        name:name.value, readOnly:name.readOnly,
-        time:time.value, type:time.type,
-        label:time.closest('label.eh-param-field')?.querySelector('span')?.textContent,
-        previewCount:row.querySelectorAll('.eh-system-target').length,
-      };
-    }), { name, readOnly:true, time, type:'time', label, previewCount:0 });
+      const h = ALL_HABITS.find(h=>h.id===row.dataset.id);
+      return {name:name.value,readOnly:name.readOnly,time:h.params.targetTime,
+        sharedHelp:row.querySelector('.eh-shared-schedule-help')?.textContent.includes('Daily schedule')&&row.querySelector('.eh-shared-schedule-help')?.textContent.includes(formatSystemClockTime(h.params.targetTime)),
+        editableClock:!!row.querySelector('.eh-param-targetTime'),previewCount:row.querySelectorAll('.eh-system-target').length};
+    }), {name,readOnly:true,time,sharedHelp:true,editableClock:false,previewCount:0});
+    assert.ok(['Wake time','Bedtime'].includes(label));
   };
 
   await page.evaluate(() => {
@@ -81,11 +79,11 @@ let browser;
       visibleRhythmEditors:[...row.querySelectorAll('.eh-rhythm-block')].filter(element => !element.hidden).length,
       readOnlyIdentity:(() => { const n = row.querySelector('.eh-system-name .eh-text'); return n?.tagName === 'TEXTAREA' && n.readOnly && !n.hidden && n.value === HABITS.find(h => h.id === habit.id).text; })(),
       managedCue:(() => {
-        const h = HABITS.find(h => h.id === habit.id), cue = normalizeRhythmConfig(h.rhythm), block = row.querySelector('.eh-system-anchor');
+        const h = HABITS.find(h => h.id === habit.id), cue = normalizeRhythmConfig(h.rhythm), block = row.querySelector('.eh-rhythm-block');
         const selector = block?.querySelector('.eh-rhythm'), threshold = block?.querySelector('.eh-rhythm-threshold'), note = block?.querySelector('.eh-rhythm-note');
-        return selector?.disabled && selector.value === (cue?.type || 'none') && threshold?.readOnly && threshold.value === String(cue?.threshold ?? '') && note?.readOnly && note.value === (cue?.note || '').replace(/\r\n?/g, '\n') && !!row.querySelector('.eh-system-notice')?.textContent.includes('managed by Wavelength');
+        return !selector?.disabled && selector.value === (cue?.type || 'none') && !threshold?.readOnly && threshold.value === String(cue?.threshold ?? '') && !note?.readOnly && note.value === (cue?.note || '').replace(/\r\n?/g, '\n') && !!row.querySelector('.eh-system-notice')?.textContent.includes('managed by Favorable');
       })(),
-      anchorCount:row.querySelectorAll('.eh-system-anchor').length,
+      anchorCount:row.querySelectorAll('.eh-rhythm-block').length,
       hasWeight:!!row.querySelector('.eh-weight'),
       previewCount:row.querySelectorAll('.eh-system-target').length,
       labeledParameters:Object.entries(SYSTEM_HABIT_PARAMETER_DEFS[habit.id] || {}).every(([key, field]) => {
@@ -95,13 +93,14 @@ let browser;
         if (key === 'durationMinutes') {
           const duration = row.querySelector('.eh-duration-minutes');
           const resolved = resolveSharedHabitDuration(h, habitCatalogState.fieldSettings?.find(e => e.habitId === h.id));
-          return !control && duration?.type === 'number' && duration.value === String(resolved.minutes ?? '') && duration.closest('label').querySelector('span').textContent === 'Duration';
+          return !control && duration?.type === 'number' && Number(duration.value || 0) + Number(row.querySelector('.eh-duration-hours').value || 0) * 60 === Number(resolved.minutes || 0) && duration.closest('.eh-duration-field').getAttribute('role') === 'group' && duration.closest('.eh-duration-field').getAttribute('aria-label') === 'Duration';
         }
         if (['hydrate','gratitude'].includes(habit.id)) {
           const config = normalizeMeasurementConfig(h);
           return !control && row.querySelector('.eh-measurement').value === config.type && row.querySelector('.eh-target').value === String(h.target ?? '') && !!row.querySelector('[data-field-resolution="keep-tracking"]') && row.querySelector('.eh-field-review').textContent.includes(expected);
         }
-        if (habit.id === 'dinner' && key === 'targetTime') return !control && !!row.querySelector('[data-field-resolution="keep-deadline"]') && row.querySelector('.eh-field-review').textContent.includes(expected);
+        if (habit.id === 'dinner' && key === 'targetTime') return !control && (()=>{const f=h.recommendationPolicy.constraints.finishBy;return row.querySelector('.eh-finish-mode').value===(f===null?'none':('clock'in f?'clock':f.anchor))&&(f===null||('clock'in f?row.querySelector('.eh-finish-clock').value===`${String(Math.floor(f.clock/60)).padStart(2,'0')}:${String(f.clock%60).padStart(2,'0')}`:Number(row.querySelector('.eh-finish-offset').value)===f.offset));})();
+        if (['wake','sleep'].includes(habit.id) && key === 'targetTime') return !control&&row.querySelector('.eh-shared-schedule-help')?.textContent.includes(formatSystemClockTime(h.params.targetTime));
         return !!control && !control.hidden && control.closest('label.eh-param-field')?.querySelector('span')?.textContent === field.label && control.value === expected;
       }),
     };
@@ -113,43 +112,31 @@ let browser;
   assert.ok(editorContracts.every(result => result.titleCount === 1), 'every shipped habit has a locked title');
   assert.ok(editorContracts.every(result => result.editableTitleCount === 0), 'system habits expose no editable title field');
   assert.ok(editorContracts.every(result => result.readOnlyIdentity), 'every system name is present in the shared read-only textarea with its actual value');
-  assert.ok(editorContracts.every(result => result.visibleRhythmEditors === 1 && result.managedCue), 'system cues show actual values in a disabled selector and read-only threshold/message with a managed explanation');
-  assert.ok(editorContracts.every(result => result.anchorCount === 1), 'system anchors remain visible as summaries');
+  assert.ok(editorContracts.every(result => result.visibleRhythmEditors === 1 && result.managedCue), 'system cues show actual values in editable controls with a managed-identity explanation');
+  assert.ok(editorContracts.every(result => result.anchorCount === 1), 'one actual rhythm block exists');
   assert.ok(editorContracts.every(result => !result.hasWeight), 'obsolete weight selector is absent');
   assert.ok(editorContracts.every(result => result.previewCount === 0), 'no system editor repeats the target in a summary');
-  assert.ok(editorContracts.every(result => result.labeledParameters), 'clock parameters retain exact values; retired parameters expose shared controls and explicit legacy review');
+  assert.ok(editorContracts.every(result => result.labeledParameters), 'clock parameters retain exact values; retired parameters expose shared controls and explicit legacy review: '+JSON.stringify(editorContracts.filter(r=>!r.labeledParameters)));
 
+  await page.evaluate(()=>{closeManagementFlow(true);setActiveView('settings');const n=document.getElementById('dailyWakeTime');n.value='07:45';n.dispatchEvent(new Event('input',{bubbles:true}));});
+  await activate('#dailyScheduleSave');
   await openEditor('wake');
-  await page.evaluate(() => {
-    const wake = document.querySelector('#habitEditorBody .eh-param-targetTime');
-    wake.value = '07:45';
-    wake.dispatchEvent(new Event('input', { bubbles:true }));
-    wake.dispatchEvent(new Event('change', { bubbles:true }));
-  });
   await assertTimeEditor('Wake', '07:45');
-  await page.evaluate(() => {
-    const wake = document.querySelector('#habitEditorBody .eh-param-targetTime');
-    wake.value = '08:00';
-    wake.dispatchEvent(new Event('change', { bubbles:true }));
-  });
-  await assertTimeEditor('Wake', '08:00');
-  const discardDialog = new Promise((resolve, reject) => {
-    page.once('dialog', async dialog => {
-      try {
-        assert.equal(dialog.message(), 'Discard unsaved changes?');
-        await dialog.accept();
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
+  await page.evaluate(()=>{closeManagementFlow(true);setActiveView('settings');const n=document.getElementById('dailyWakeTime');n.value='08:00';n.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.equal(await page.$eval('#dailyWakeTime',n=>n.value),'08:00');
+  assert.equal(await page.evaluate(()=>loadCustomHabits().wake.params.targetTime),'07:45','schedule draft does not silently save');
+  await openEditor('wake');
+  await assertTimeEditor('Wake', '07:45');
+  await page.$eval('.eh-note',n=>{n.value='Unsaved note';n.dispatchEvent(new Event('input',{bubbles:true}));});
   await activate('#habitEditorBack');
-  await discardDialog;
+  await page.waitForSelector('#habitDiscardDialog[open]');
+  assert.equal(await page.$eval('#habitDiscardHeading',n=>n.textContent),'Leave without saving?');
+  await activate('#habitDiscardConfirm');
   await page.waitForFunction(() => !document.getElementById('manageCategoryView').hidden);
 
+  await page.evaluate(()=>{closeManagementFlow(true);setActiveView('settings');const n=document.getElementById('dailyBedtime');n.value='23:30';n.dispatchEvent(new Event('input',{bubbles:true}));});
+  await activate('#dailyScheduleSave');
   await openEditor('sleep');
-  await page.evaluate(() => { document.querySelector('#habitEditorBody .eh-param-targetTime').value = '23:30'; });
   await activate('#habitEditorSave');
   await page.waitForFunction(() => !document.getElementById('manageCategoryView').hidden);
   await openEditor('sleep');
@@ -158,7 +145,7 @@ let browser;
     const row = document.querySelector('#habitEditorBody .edit-habit');
     return {
       title:row.querySelector('.eh-system-name .eh-text').value,
-      time:row.querySelector('.eh-param-targetTime').value,
+      time:ALL_HABITS.find(h=>h.id==='sleep').params.targetTime,
       stored:overrides.sleep,
       rhythmVisible:!row.querySelector('.eh-rhythm-block').hidden,
       width:document.documentElement.scrollWidth,
@@ -169,7 +156,7 @@ let browser;
   await assertTimeEditor('In bed', '23:30', 'Bedtime');
   assert.equal(saved.time, '23:30');
   assert.deepEqual(saved.stored, { params:{ targetTime:'23:30' } });
-  assert.equal(saved.rhythmVisible, true, 'saved system cues remain visible in the shared field order');
+  assert.equal(saved.rhythmVisible, true, 'saved system cues remain available inside Advanced settings');
   assert.ok(saved.width <= saved.viewport, 'focused editor has no horizontal overflow');
   await page.screenshot({ path:SHOT, fullPage:false });
 
@@ -229,7 +216,7 @@ let browser;
     return {
       toast:document.getElementById('toast').textContent,
       title:row.querySelector('.eh-system-name .eh-text').value,
-      time:row.querySelector('.eh-param-targetTime').value,
+      time:ALL_HABITS.find(h=>h.id==='wake').params.targetTime,
       grandfathered:row.dataset.grandfatheredTitle,
       stored:JSON.parse(localStorage.getItem('wavelength_wpb_habits')).wake,
     };
@@ -241,10 +228,13 @@ let browser;
   assert.equal(legacyWake.grandfathered, 'false');
   assert.deepEqual(legacyWake.stored, { params:{ targetTime:'07:30' } });
   await page.evaluate(() => {
-    const wake = document.querySelector('#habitEditorBody .eh-param-targetTime');
+    closeManagementFlow(true); setActiveView('settings');
+    const wake = document.getElementById('dailyWakeTime');
     wake.value = '07:45';
     wake.dispatchEvent(new Event('change', { bubbles:true }));
   });
+  await activate('#dailyScheduleSave');
+  await openEditor('wake');
   await assertTimeEditor('Wake', '07:45');
 
   assert.deepEqual(errors, []);

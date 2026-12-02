@@ -1,0 +1,7 @@
+# Favorable — Adaptive F
+
+`approved-concept.svg` and `favicon-{light,dark}.svg` are the editable, byte-for-byte Adaptive F sources from the approved Favorable vector pack. The wordmark is outlined, so it does not require a font. The two mark paths (stem and beat) are individually editable.
+
+On macOS, from the repository root, run `python3 scripts/build-adaptive-f.py` to regenerate the shipped assets and inline Home lockup, or add `--check` to compare all output bytes without writing. The generator uses Apple's `sips` SVG renderer and Python's standard library; raster bytes can depend on macOS and zlib versions. Run `node tests/adaptive-f-assets-regression.mjs` for structural checks on any platform. The HTML fixture and external compatibility sibling are mirrors of `index.html`; if either contains unrelated changes, the generator refuses to overwrite it.
+
+The iOS, touch, and normal PWA tiles use the approved sage face without baked-in corners. The maskable PWA tile reduces the same mark to fit inside the central safe circle. The ICO uses the separately drawn 16 px mark on an opaque sage tile to remain readable against light or dark browser chrome; 32/48 px frames use the primary mark. The launch screen retains its previous backdrop and centered tile size. The Home header uses the approved lockup instead of adding a second logo, while preserving the readable text label in the accessibility tree.

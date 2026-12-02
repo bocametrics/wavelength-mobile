@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Wavelength</string>
+        <string>Favorable</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -25,9 +25,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Wavelength uses your approximate location to tailor weather, air-quality, and light recommendations.</string>
+	<string>Favorable uses your approximate location to tailor weather, air-quality, and light recommendations.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Wavelength uses your approximate location to tailor weather, air-quality, and light recommendations.</string>
+	<string>Favorable uses your approximate location to tailor weather, air-quality, and light recommendations.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

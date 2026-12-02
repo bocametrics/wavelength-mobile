@@ -194,19 +194,53 @@ for (const [label, htmlPath] of builds) {
   const createdProgressCue = plain(createNextWaveProgressCue(focusCue, 'hydrate', 1, false, progressNow));
   assert.deepEqual(createdProgressCue, { habitId:'hydrate', dateKey:progressKey, actedAt:progressNow.getTime() },
     `${label}: positive partial progress on a freshly opened Next Wave creates a cooldown cue`);
-  assert.equal(createNextWaveProgressCue(null, 'hydrate', 1, false, progressNow), null,
-    `${label}: an ordinary count increment without a Next Wave focus creates no cooldown`);
+  assert.deepEqual(plain(createNextWaveProgressCue(null, 'hydrate', 1, false, progressNow)), createdProgressCue,
+    `${label}: an ordinary positive partial increment creates the same per-habit pause without View focus`);
   assert.equal(createNextWaveProgressCue(focusCue, 'hydrate', -1, false, progressNow), null,
     `${label}: subtracting progress creates no cooldown`);
+  assert.equal(createNextWaveProgressCue(null, 'hydrate', 0, false, progressNow), null,
+    `${label}: zero progress creates no pause`);
   assert.equal(createNextWaveProgressCue(focusCue, 'hydrate', 1, true, progressNow), null,
     `${label}: completed progress relies on normal completion behavior`);
   const staleFocus = { ...focusCue, focusedAt:progressNow.getTime() - 16 * 60 * 1000 };
-  assert.equal(createNextWaveProgressCue(staleFocus, 'hydrate', 1, false, progressNow), null,
-    `${label}: a stale Next Wave focus cannot suppress a later unrelated increment`);
+  assert.deepEqual(plain(createNextWaveProgressCue(staleFocus, 'hydrate', 1, false, progressNow)), createdProgressCue,
+    `${label}: stale View focus does not change a new positive partial increment pause`);
   assert.equal(isNextWaveProgressCueActive(createdProgressCue, progressNow), true,
     `${label}: a fresh progress cue is active`);
   assert.equal(isNextWaveProgressCueActive(createdProgressCue, atTime(10, 1)), false,
     `${label}: a progress cue expires after 60 minutes`);
+  assert.equal(isNextWaveProgressCueActive({ ...createdProgressCue, dateKey:'2026-08-30' }, progressNow), false,
+    `${label}: a prior-date pause is inactive even with a recent timestamp`);
+  // Exercise the production scheduler, not an inline imitation of its old timer.
+  let clock = progressNow.getTime();
+  const timers = [], renders = [];
+  class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [clock])); } }
+  const timerBox = {
+    Date:ClockDate, setTimeout:(fn, delay) => { timers.push({ fn, delay }); return timers.length; },
+    clearTimeout:() => {}, renderNextWave:now => renders.push(now.getTime()),
+    COMPLETION_CUE_WINDOW_MS:15 * 60 * 1000,
+  };
+  vm.createContext(timerBox);
+  vm.runInContext(['dateKey','isNextWaveProgressCueActive','getWidgetTransientCueDeadline','scheduleNextWaveProgressCueRefresh']
+    .map(name => extractFunction(html, name)).join('\n') +
+    '\nlet recentNextWaveProgressCue=null, nextWaveProgressCueTimer=null;', timerBox);
+  const peerPauses = [
+    { habitId:'hydrate', dateKey:progressKey, actedAt:clock - 50 * 60 * 1000 },
+    { habitId:'meditate', dateKey:progressKey, actedAt:clock - 40 * 60 * 1000 },
+  ];
+  timerBox.seed = { pauses:peerPauses };
+  vm.runInContext('recentNextWaveProgressCue=seed; scheduleNextWaveProgressCueRefresh(new Date());', timerBox);
+  assert.equal(vm.runInContext('getWidgetTransientCueDeadline(new Date(), null, seed)', timerBox), peerPauses[0].actedAt + 60 * 60 * 1000,
+    `${label}: widget freshness uses the earliest peer pause`);
+  assert.equal(timers[0].delay, peerPauses[0].actedAt + 60 * 60 * 1000 + 1 - clock);
+  clock += timers[0].delay; timers[0].fn();
+  assert.deepEqual(plain(vm.runInContext('recentNextWaveProgressCue', timerBox)), { pauses:[peerPauses[1]] },
+    `${label}: expiry prunes only the expired pause and retains its peer`);
+  assert.equal(timers[1].delay, peerPauses[1].actedAt + 60 * 60 * 1000 + 1 - clock);
+  clock += timers[1].delay; timers[1].fn();
+  assert.equal(vm.runInContext('recentNextWaveProgressCue', timerBox), null);
+  assert.equal(vm.runInContext('nextWaveProgressCueTimer', timerBox), null);
+  assert.equal(renders.length, 2, `${label}: both independent expiry boundaries refresh the real selector caller`);
 
   const freshProgressCue = { habitId:'hydrate', dateKey:progressKey, actedAt:progressNow.getTime() - 30 * 60 * 1000 };
   assert.equal(
@@ -229,8 +263,8 @@ for (const [label, htmlPath] of builds) {
     `${label}: focused and acted-on Next Wave cues have explicit runtime state`);
   assert.match(html, /function focusNextWaveHabit\(\)[\s\S]*nextWaveFocusCue = \{ habitId, dateKey:dateKey\(now\), focusedAt:now\.getTime\(\) \};/,
     `${label}: opening a Next Wave habit records a fresh focus cue`);
-  assert.match(html, /function adjustMeasuredHabit\(id, direction\)[\s\S]*createNextWaveProgressCue\(nextWaveFocusCue, id, direction, change\.complete, now\)[\s\S]*recentNextWaveProgressCue = progressCue/,
-    `${label}: measured progress converts a matching focus into the cooldown cue`);
+  assert.match(extractFunction(html, 'adjustMeasuredHabit'), /createNextWaveProgressCue\(nextWaveFocusCue, id, direction, change\.complete, now\)[\s\S]*if\(progressCue\)pauses\.push\(progressCue\);[\s\S]*recentNextWaveProgressCue=pauses\.length\?\{pauses\}:null/,
+    `${label}: measured progress retains peer pauses and adds the new per-habit cue`);
   assert.match(html, /getNextWaveSuggestion\(\s*HABITS,[\s\S]*recentCompletionCue, preferenceWindows, recentNextWaveProgressCue\s*\)/,
     `${label}: rendering passes the progress cooldown into Next Wave selection`);
 
@@ -409,6 +443,7 @@ for (const [label, htmlPath] of builds) {
     plain(getEffectiveRecommendationContext(productionMobility, eveningPreference)),
     {
       ...plain(productionMobility.context),
+      purpose:'none', cueEffect:'advisory', legacyBriefExposure:false,
       start:840,
       idealStart:1080,
       idealEnd:1200,
@@ -419,7 +454,7 @@ for (const [label, htmlPath] of builds) {
   );
   assert.deepEqual(
     plain(getEffectiveRecommendationContext(productionMobility, { ...eveningPreference, idealEnd:1390 })),
-    plain(productionMobility.context),
+    { ...plain(productionMobility.context), purpose:'none', cueEffect:'advisory', legacyBriefExposure:false },
     `${label}: malformed future preference windows fail closed as one atomic override`,
   );
   assert.equal(getHabitRecommendationFit(productionMobility, atTime(17), { isDay:1 }, eveningPreference).phase, 'available',

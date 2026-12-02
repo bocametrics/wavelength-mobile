@@ -163,8 +163,11 @@ for (const [label, htmlPath] of builds) {
   assert.match(returnFromHabitEditor, /habitEditorOrigin === 'home'[\s\S]*closeManagementFlow[\s\S]*renderManageCategoryPage[\s\S]*showManagementView\('manageCategoryView'/,
     `${label}: create save returns to the exact Home or scoped Manage origin`);
   const requestLeaveHabitEditor = extractFunction(html, 'requestLeaveHabitEditor');
-  assert.match(requestLeaveHabitEditor, /habitEditorDirty[\s\S]*Discard unsaved changes\?[\s\S]*returnFromHabitEditor/,
-    `${label}: create and edit drafts share the existing dirty-leave guard`);
+  assert.match(requestLeaveHabitEditor, /habitEditorDirty[\s\S]*showHabitDiscardDialog[\s\S]*returnFromHabitEditor/,
+    `${label}: create and edit drafts share the accessible dirty-leave guard`);
+  assert.doesNotMatch(requestLeaveHabitEditor, /window\.confirm/);
+  assert.match(html, /id="habitDiscardHeading">Leave without saving\?/);
+  assert.match(extractFunction(html, 'showHabitDiscardDialog'), /habitDiscardKeep[\s\S]*habitDiscardConfirm[\s\S]*oncancel[\s\S]*habitDiscardKeep.*focus/);
 
   const saveExistingCustomHabit = extractFunction(html, 'saveExistingCustomHabit');
   assert.match(saveExistingCustomHabit, /commitStorageSnapshot\(localStorage,\s*\{[\s\S]*\[CUSTOM_NEXT_WAVE_KEY\]/,

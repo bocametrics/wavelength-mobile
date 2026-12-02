@@ -113,15 +113,15 @@ for (const { label, path } of BUILD_FILES) {
 
   // ── Manage UI source ──
   assert(/eh-custom-preferred-time/.test(script), 'focused habit editor renders the shared preferred-time field');
-  assert(/isEligibleForPreferenceWindow\(h\)/.test(script), 'preferred-time field is eligibility-gated');
+  assert(/const preferenceEditable = !\['wake','sleep'\]\.includes\(h\.id\)/.test(script), 'preferred-time editor is available to every nonanchor while Wake/Sleep remain managed');
   assert(/changes\.preferenceWindow = getCustomPreferredTimeDraftFromEditor\(\)/.test(script), 'system Save uses the preservation-safe shared timing codec');
   assert(/if \(mode === 'any'\) return null/.test(script), 'explicit Any time clears the preference');
-  assert(/getCustomPreferredTimeSelection\(h\.preferenceWindow\)/.test(script), 'editor decodes exact and opaque saved windows honestly');
+  assert(/getCustomPreferredTimeSelection\(h\.preferenceWindow, policy\)/.test(script), 'editor decodes effective declared timing while retaining the legacy omitted-policy codec');
 
   // ── backup schema (v9) ──
-  assert(/const BACKUP_VERSION = 11;/.test(script), 'backup schema is version 11');
+  assert(/const BACKUP_VERSION = 12;/.test(script), 'backup schema is version 11');
   assert(!/preferenceWindows:\s*Object\.fromEntries\(/.test(script), 'v9 avoids a duplicate top-level preferenceWindows map');
-  assert(/\[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, BACKUP_VERSION\]\.includes\(payload\.version\)/.test(html), 'import still accepts v1–v10');
+  assert(/\[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, BACKUP_VERSION\]\.includes\(payload\.version\)/.test(html), 'import still accepts v1–v10');
   assert(/payload\.version <= 5 && payload\.preferenceWindows/.test(script),
     'legacy v5 and earlier imports restore the former preferenceWindows map');
 

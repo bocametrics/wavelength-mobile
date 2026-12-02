@@ -48,7 +48,7 @@ for(const [label,file] of builds){
  assert.ok(editor.indexOf('id="habitEditorSave"')<editor.indexOf('id="habitEditorArchive"'),`${label}: primary save is separated from Archive`);
  const render=fn(html,'renderHabitEditorForm');
  assert.match(render,/Habit cue/);assert.doesNotMatch(render,/System anchor ·|<span>Rhythm anchor<\/span>|Optional: one concise action/);
- assert.match(render,/Cue message \(optional\)/);assert.match(render,/Shown on the habit card when cue conditions are met\./);
+ assert.match(render,/Message shown on the habit card \(optional\)/);assert.match(render,/Shown on the habit card when cue conditions are met\./);
  assert.match(render,/habitEmojiInput|habitEmojiButton/,`${label}: emoji is selectable`);
  assert.match(render,/habitNameCount|eh-name-count/,`${label}: title has a live counter`);
  assert.match(render,/habitNoteCount|eh-note-count/,`${label}: description has a live counter`);

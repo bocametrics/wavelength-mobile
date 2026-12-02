@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wavelength-mobile-v51';
+const CACHE_NAME = 'wavelength-mobile-v53';
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,7 +11,10 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
+  // Refresh the shell when its cache version changes, even for unchanged icon URLs.
+  event.waitUntil(caches.open(CACHE_NAME).then(cache =>
+    cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' })))
+  ));
   self.skipWaiting();
 });
 

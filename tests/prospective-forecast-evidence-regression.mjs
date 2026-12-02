@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const buildPaths = [
   ['mobile', path.resolve(here, '../index.html')],
-  ['shared', path.resolve(here, '../../friday_app_2026-07-12.html')],
+
   ['fixture', path.resolve(here, 'fixtures/friday_app_2026-07-12.html')],
 ];
 const builds = buildPaths.map(([label, file]) => [label, fs.readFileSync(file, 'utf8')]);
@@ -226,9 +226,8 @@ const cardioHabit = {
 const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 
-test('all three shared builds remain byte-identical', () => {
-  assert.equal(builds[1][1], builds[0][1], 'shared desktop build differs from index.html');
-  assert.equal(builds[2][1], builds[0][1], 'test fixture differs from index.html');
+test('both tracked builds remain byte-identical', () => {
+  assert.equal(builds[1][1], builds[0][1], 'test fixture differs from index.html');
 });
 
 test('09:30 current candidate uses the 09:00 row and rain thresholds are exact', () => {
@@ -751,14 +750,14 @@ test('daily evidence cap refuses new episodes instead of evicting prior evidence
 });
 
 test('backup schema v9 exports v2 evidence', () => {
-  assert.match(html, /const BACKUP_VERSION\s*=\s*11\s*;/, 'portable backup schema advances to version 11');
+  assert.match(html, /const BACKUP_VERSION\s*=\s*12\s*;/, 'portable backup schema advances to version 12');
   assert.match(extractFunction(html, 'createBackupPayload'), /normalizeInsightHistory[\s\S]*insightHistory/,
     'v9 export validates schema-v2 insight evidence');
 });
 
 test('backup v9 accepts versions 1 through 8 and migrates v1 insight history', () => {
   const importer = extractFunction(html, 'importBackupFile');
-  assert.match(importer, /\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8,\s*9,\s*10,\s*BACKUP_VERSION\]\.includes\(payload\.version\)/,
+  assert.match(importer, /\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8,\s*9,\s*10,\s*11,\s*BACKUP_VERSION\]\.includes\(payload\.version\)/,
     'version 1 through version 8 backups remain accepted by v9');
   assert.match(importer, /normalizeInsightHistory\(payload\.insightHistory,\s*importedAllHabits,\s*true\)/,
     'legacy schema-v1 insight histories migrate against active and archived identities');

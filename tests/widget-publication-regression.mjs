@@ -8,7 +8,7 @@ process.env.TZ = 'America/New_York';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const builds = [
   ['mobile', path.resolve(here, '../index.html')],
-  ['desktop', path.resolve(here, '../../friday_app_2026-07-12.html')],
+  ['desktop fixture', path.resolve(here, 'fixtures/friday_app_2026-07-12.html')],
 ];
 
 function extractFunction(source, name) {

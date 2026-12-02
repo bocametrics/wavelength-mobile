@@ -32,20 +32,34 @@ assert.deepEqual(pkg.dependencies, {
 });
 assert.deepEqual(pkg.devDependencies, {
   '@capacitor/cli':'8.5.1',
+  '@puppeteer/browsers':'3.3.1',
   'esbuild':'0.28.2',
+  'puppeteer-core':'26.0.0',
 });
 assert.deepEqual(pkg.overrides, { uuid:'11.1.1' });
 assert.equal(pkg.scripts['native:web'], 'node scripts/build-capacitor-web.mjs');
-assert.equal(pkg.scripts['native:sync'], 'npm run native:web && cap sync ios');
+assert.equal(pkg.scripts['native:sync'], 'npm run native:patch && npm run native:web && cap sync ios');
+assert.equal(pkg.scripts.postinstall, 'node scripts/patch-local-notifications.mjs');
+assert.equal(pkg.scripts['native:patch'], pkg.scripts.postinstall);
+const patchSpec = JSON.parse(read('native/patches/local-notifications-8.3.1.json'));
+assert.equal(patchSpec.version, '8.3.1');
+assert.equal(patchSpec.beforeSha256, 'd923157a6e8522dab046c43b773b4a2b149d19ff98902e9caf40778e83a7d2d4');
+assert.equal(patchSpec.afterSha256, 'd1d6343ba4aad940c8b698a78f6ccc265438fc556d856c7c4b36ff8e9ccf1b0e');
+for (const key of ['beforeSha256', 'afterSha256']) assert.match(patchSpec[key], /^[a-f0-9]{64}$/);
+assert.notEqual(patchSpec.beforeSha256, patchSpec.afterSha256);
+const patchSource = read('scripts/patch-local-notifications.mjs');
+assert.match(patchSource, /packageJson.version!==spec.version/);
+assert.match(patchSource, /hash\(source\)!==spec.beforeSha256/);
+assert.match(patchSource, /hash\(source\)!==spec.afterSha256/);
 assert.equal(pkg.scripts['native:doctor'], 'cap doctor');
 
 const config = JSON.parse(read('capacitor.config.json'));
 assert.equal(config.appId, 'com.bocametrics.wavelength');
-assert.equal(config.appName, 'Wavelength');
+assert.equal(config.appName, 'Favorable');
 assert.equal(config.webDir, 'www');
 assert.deepEqual(config.plugins?.LocalNotifications?.presentationOptions, ['banner', 'list', 'sound']);
-assert.match(read('sw.js'), /const CACHE_NAME = 'wavelength-mobile-v51';/,
-  'the PWA cache advances with the shared habit field release');
+assert.match(read('sw.js'), /const CACHE_NAME = 'wavelength-mobile-v53';/,
+  'the PWA cache advances to replace the previous Favorable visual assets');
 
 const bridge = read('native/native-bridge.js');
 assert.match(bridge, /from '@capacitor\/core'/);
@@ -75,15 +89,15 @@ assert.match(read('ios/.gitignore'), /^App\/App\/public$/m);
 
 const project = read('ios/App/App.xcodeproj/project.pbxproj');
 assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map(match => match[1]),
-  ['4', '4', '4', '4'],
-  'app and widget Debug/Release configurations identify shared habit field release build 4');
+  ['10', '10', '10', '10'],
+  'app and widget Debug/Release configurations identify Favorable local build 10');
 assert.match(project, /PRODUCT_BUNDLE_IDENTIFIER = com\.bocametrics\.wavelength;/);
 const packageSwift = read('ios/App/CapApp-SPM/Package.swift');
 assert.match(packageSwift, /CapacitorGeolocation/);
 assert.match(packageSwift, /CapacitorLocalNotifications/);
 const info = read('ios/App/App/Info.plist');
-assert.match(info, /<key>NSLocationAlwaysAndWhenInUseUsageDescription<\/key>\s*<string>Wavelength uses your approximate location to tailor weather, air-quality, and light recommendations\.<\/string>/);
-assert.match(info, /<key>NSLocationWhenInUseUsageDescription<\/key>\s*<string>Wavelength uses your approximate location to tailor weather, air-quality, and light recommendations\.<\/string>/);
+assert.match(info, /<key>NSLocationAlwaysAndWhenInUseUsageDescription<\/key>\s*<string>Favorable uses your approximate location to tailor weather, air-quality, and light recommendations\.<\/string>/);
+assert.match(info, /<key>NSLocationWhenInUseUsageDescription<\/key>\s*<string>Favorable uses your approximate location to tailor weather, air-quality, and light recommendations\.<\/string>/);
 
 assert.notEqual(
   sha256('ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'),

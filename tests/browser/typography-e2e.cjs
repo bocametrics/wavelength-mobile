@@ -74,7 +74,7 @@ function contrastRatio(foreground, background) {
     const cards = [...document.querySelectorAll('.habit')];
     return {
       typography:Object.fromEntries([
-        '.date-display .day', '.date-display .label', '.greeting h1', '.greeting p', '.insights h3',
+        '.date-display .day', '.date-display .label', '.greeting h1', '.insights h3',
         '.next-wave-eyebrow', '.next-wave-title', '.next-wave-detail', '.next-wave-action', '.cat-tab',
         '.section-title h2', '.section-title .count', '.habit-text', '.habit-target', '.habit-note', '.rhythm-anchor-label',
         '.reset-btn', '.dock-button',
@@ -146,8 +146,9 @@ function contrastRatio(foreground, background) {
     };
   });
 
+  assert.equal(await page.$('.greeting p'), null, 'Home has no recurring motivational subtitle or empty spacer paragraph');
   const expectedHomeSizes = {
-    '.date-display .day':16, '.date-display .label':12, '.greeting h1':22, '.greeting p':14,
+    '.date-display .day':16, '.date-display .label':12, '.greeting h1':22,
     '.insights h3':14, '.next-wave-eyebrow':12, '.next-wave-title':17, '.next-wave-detail':14,
     '.next-wave-action':13, '.cat-tab':14, '.section-title h2':14, '.section-title .count':13,
     '.habit-text':16, '.habit-target':14, '.habit-note':14, '.rhythm-anchor-label':13,
@@ -249,7 +250,7 @@ function contrastRatio(foreground, background) {
         const row = document.querySelector('#habitEditorBody .edit-habit .eh-row');
         const note = row.querySelector('.eh-note').getBoundingClientRect();
         const counter = row.querySelector('.eh-note-count').getBoundingClientRect();
-        const parameter = document.querySelector('#habitEditorBody .edit-habit .eh-param-field')?.getBoundingClientRect();
+        const parameter = document.querySelector('#habitEditorBody .edit-habit .eh-param-field, #habitEditorBody .edit-habit .eh-shared-schedule-help')?.getBoundingClientRect();
         return {
           noteWidth:note.width,
           noteRight:note.right,
@@ -280,7 +281,8 @@ function contrastRatio(foreground, background) {
   assert.ok(manage.firstRow.noteWidth >= 200, 'the card-summary input keeps useful editing width');
   assert.ok(manage.firstRow.counterBottom <= manage.firstRow.noteTop, 'summary counter is on the label row above the field');
   assert.ok(manage.firstRow.counterRight <= manage.firstRow.noteRight + 0.5, 'label-row counter stays inside field content width');
-  assert.ok(manage.firstRow.parameterTop >= manage.firstRow.noteBottom, 'system parameters wrap below the summary row');
+  assert.notEqual(manage.firstRow.parameterTop, null, 'system parameter or shared-schedule guidance is present');
+  assert.ok(manage.firstRow.parameterTop >= manage.firstRow.noteBottom, 'system parameters or shared-schedule guidance stay below the summary row');
   await page.screenshot({ path:path.join(SHOT_DIR, `wavelength-typography-manage-${THEME}.png`), fullPage:false });
 
   await page.evaluate(() => {
@@ -377,7 +379,7 @@ function contrastRatio(foreground, background) {
   });
   const expectedSettingsSizes = {
     introTitle:22, introBody:14, cardTitle:15, field:14, input:16, themeStatus:12.5,
-    themeOption:14, notificationBody:13, notificationStatus:12.5,
+    themeOption:14, notificationBody:13, notificationStatus:13,
   };
   for (const [key, expected] of Object.entries(expectedSettingsSizes)) assert.equal(px(settings.sizes[key]), expected, `${key} uses the approved size`);
   assert.equal(settings.documentWidth, settings.viewportWidth, 'Settings has no horizontal overflow');

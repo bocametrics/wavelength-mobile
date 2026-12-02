@@ -9,24 +9,23 @@ async function fresh(){await page.goto(origin+'/?consistency-preservation',{wait
 async function settings(){await page.evaluate(()=>setActiveView('settings'));await page.waitForFunction(()=>!document.getElementById('settingsView').hidden);}
 async function snapshot(id){return page.evaluate(id=>JSON.stringify(HABITS.find(h=>h.id===id)),id);}
 (async()=>{try{
-profile=fs.mkdtempSync(path.join(process.env.TEMP||'/home/ai_agent/.hermes/cache/scratch','wl-preserve-'));browser=await puppeteer.launch({executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',headless:true,userDataDir:profile,defaultViewport:{width:390,height:844},args:['--no-sandbox','--disable-gpu','--no-first-run']});page=await browser.newPage();page.on('pageerror',e=>evidence.errors.push(String(e)));
+profile=fs.mkdtempSync(path.join(process.env.TEMP||require('node:os').tmpdir(),'wl-preserve-'));browser=await puppeteer.launch({executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',headless:true,userDataDir:profile,defaultViewport:{width:390,height:844},args:['--no-sandbox','--disable-gpu','--no-first-run']});page=await browser.newPage();page.on('pageerror',e=>evidence.errors.push(String(e)));
 const response=await page.goto(origin,{waitUntil:'networkidle0'});evidence.sourceHash=hash(await response.buffer());await fresh();
 await run('Requested theme actually renders',async()=>assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme));
 const ids=await page.evaluate(()=>HABITS.filter(h=>SYSTEM_HABIT_IDS.has(h.id)).map(h=>h.id));
 for(const id of ids)await run(id+' managed values and unrelated Save preserve runtime definition',async()=>{
  await page.reload({waitUntil:'networkidle0'});const before=await snapshot(id);await page.evaluate(id=>openHabitEditorPage(id),id);
- const data=await page.evaluate(id=>{const h=HABITS.find(h=>h.id===id),setting=document.querySelector('.eh-setting'),include=document.querySelector('.eh-next-wave-enabled');return {setting:setting.value,expected:h.context?.setting||'',locked:setting.disabled&&include.disabled,include:include.checked,expectedInclude:!!h.context&&h.context.recommend!==false};},id);assert.equal(data.setting,data.expected);assert.equal(data.include,data.expectedInclude);assert.equal(data.locked,true);
+ const data=await page.evaluate(id=>{const h=HABITS.find(h=>h.id===id),setting=document.querySelector('.eh-setting'),include=document.querySelector('.eh-next-wave-enabled');return {setting:setting.value,expected:h.recommendationPolicy.setting??'',locked:setting.disabled===(id==='beach')&&include.disabled===['wake','sleep'].includes(id),include:include.checked,expectedInclude:h.recommendationPolicy.included===true};},id);assert.equal(data.setting,data.expected);assert.equal(data.include,data.expectedInclude);assert.equal(data.locked,true);
  assert.equal(await page.evaluate(()=>{habitEditorDirty=false;for(const n of document.querySelectorAll('#habitEditorBody [readonly],#habitEditorBody :disabled')){n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));}return habitEditorDirty;}),false);
  await page.click('#habitEditorSave');const expected=JSON.parse(before);if(!['wake','sleep'].includes(id))expected.context.authoredDuration=true;const after=JSON.parse(await snapshot(id));assert.deepEqual(after,expected,'Only explicit shared planning provenance may be added; all existing runtime values stay exact');await page.reload({waitUntil:'networkidle0'});assert.deepEqual(JSON.parse(await snapshot(id)),expected);
 });
-for(const id of ['wake','sleep'])await run(id+' Settings link handles archived habit honestly',async()=>{
+for(const id of ['wake','sleep'])await run(id+' Daily schedule remains editable when its habit is archived',async()=>{
  await fresh();await page.evaluate(id=>{habitCatalogState=setHabitActiveOnDate(habitCatalogState,id,false,dateKey(new Date()),ALL_HABITS);localStorage.setItem(HABIT_CATALOG_KEY,JSON.stringify(habitCatalogState));reloadHabits();},id);await settings();
- const state=await page.evaluate(id=>{const n=document.querySelector(`[data-habit-anchor="${id}"]`);return {exists:!!n,disabled:n?.disabled,explanation:!!n&&/archived|restore/i.test(n.parentElement.textContent)};},id);
- assert.equal(state.exists,true);assert.equal(state.disabled,true,'Archived anchor cannot be a silent no-op link');assert.equal(state.explanation,true,'Archived anchor explains restore path');
+ const state=await page.evaluate(id=>{const n=document.getElementById(id==='wake'?'dailyWakeTime':'dailyBedtime');return {exists:!!n,disabled:n?.disabled,explanation:!!n&&/Your scheduled wake time and bedtime guide suggestions\. These times do not create notifications\./.test(n.closest('section').textContent)};},id);
+ assert.equal(state.exists,true);assert.equal(state.disabled,false,'Archived habits cannot disable the shared schedule');assert.equal(state.explanation,true,'Daily schedule uses approved suggestion and notification guidance');
 });
-for(const id of ['wake','sleep'])await run(id+' Settings edit shares param and returns to Settings',async()=>{
- await fresh();await settings();await page.click(`[data-habit-anchor="${id}"]`);await page.waitForFunction(()=>!document.getElementById('habitEditorView').hidden);
- await page.evaluate(id=>{const n=document.querySelector('.eh-param-targetTime');n.value=id==='wake'?'07:15':'22:45';n.dispatchEvent(new Event('input',{bubbles:true}));},id);await page.click('#habitEditorSave');await page.waitForFunction(()=>!document.getElementById('settingsView').hidden&&!document.documentElement.dataset.managementOpen);
+for(const id of ['wake','sleep'])await run(id+' Settings edit shares param without entering a habit editor',async()=>{
+ await fresh();await settings();await page.evaluate(id=>{const n=document.getElementById(id==='wake'?'dailyWakeTime':'dailyBedtime');n.value=id==='wake'?'07:15':'22:45';n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));},id);await page.click('#dailyScheduleSave');await page.waitForFunction(()=>!document.getElementById('settingsView').hidden&&!document.documentElement.dataset.managementOpen);
  assert.equal(await page.evaluate(id=>loadCustomHabits()[id].params.targetTime,id),id==='wake'?'07:15':'22:45');await page.reload({waitUntil:'networkidle0'});assert.equal(await page.evaluate(id=>HABITS.find(h=>h.id===id).params.targetTime,id),id==='wake'?'07:15':'22:45');
 });
 for(const window of [{idealEnd:720},{idealStart:600,idealEnd:720},{idealStart:1430,idealEnd:1440},null])await run('System saved timing '+JSON.stringify(window)+' survives untouched and changed saves',async()=>{
@@ -34,7 +33,7 @@ for(const window of [{idealEnd:720},{idealStart:600,idealEnd:720},{idealStart:14
  if(window){assert.equal(await page.evaluate(()=>document.querySelector('.eh-custom-specific-time').value),'','Noncanonical windows must not imply an exact clock');assert.equal(await page.evaluate(()=>document.querySelector('.eh-custom-time-help').textContent.includes('Saved window')),true);}
  await page.click('#habitEditorSave');assert.deepEqual(await page.evaluate(()=>loadCustomHabits()?.beach?.preferenceWindow),window);
  await page.reload({waitUntil:'networkidle0'});await page.evaluate(()=>openHabitEditorPage('beach'));assert.deepEqual(await page.evaluate(()=>HABITS.find(h=>h.id==='beach').preferenceWindow),window);
- await page.select('.eh-custom-preferred-time','specific');await page.evaluate(()=>{const n=document.querySelector('.eh-custom-specific-time');n.value='11:22';n.dispatchEvent(new Event('input',{bubbles:true}));});await page.click('#habitEditorSave');assert.deepEqual(await page.evaluate(()=>loadCustomHabits()?.beach?.preferenceWindow),{idealStart:682,idealEnd:683});
+ await page.select('.eh-custom-preferred-time','specific');await page.evaluate(()=>{const n=document.querySelector('.eh-custom-specific-time');n.value='11:22';n.dispatchEvent(new Event('input',{bubbles:true}));});await page.click('#habitEditorSave');assert.deepEqual(await page.evaluate(()=>loadCustomHabits()?.beach?.preferenceWindow),{idealStart:667,idealEnd:697});
 });
 await run('System Saved window has explicit clear intent distinct from untouched blank',async()=>{
  for(const action of ['anytime','choose-then-clear']){
@@ -45,7 +44,7 @@ await run('System Saved window has explicit clear intent distinct from untouched
   await page.click('#habitEditorSave');assert.equal(await page.evaluate(()=>loadCustomHabits()?.beach?.preferenceWindow),null,action+' clears instead of restoring opaque window');
  }
 });
-await run('Readonly cue retains raw multiline managed override and explicit null',async()=>{
+await run('Editable cue retains raw multiline managed override and explicit null',async()=>{
  for(const rhythm of [{type:'aqi-below',threshold:55,note:'Line one\r\nLine two'},null]){
   await fresh();await page.evaluate(rhythm=>{localStorage.setItem(CUSTOM_HABITS_KEY,JSON.stringify({beach:{rhythm}}));reloadHabits();openHabitEditorPage('beach');},rhythm);
   if(rhythm)assert.equal(await page.evaluate(()=>document.querySelector('.eh-rhythm-note').value),'Line one\nLine two');await page.click('#habitEditorSave');assert.deepEqual(await page.evaluate(()=>loadCustomHabits().beach.rhythm),rhythm);

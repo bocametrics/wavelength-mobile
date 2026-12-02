@@ -1,0 +1,4 @@
+# Test fixtures
+
+- `friday_app_2026-07-12.html` is a byte-identical mirror of `index.html`. The source tests exercise both files and the fixture parity test rejects any drift. A clean clone does not read files from adjacent directories.
+- `editor-cue-baseline.js` is the frozen **pre-copy-change** selector source used to check that the newer copy preserves the selector's other observable outputs. It contains only the exact constants and function bodies consumed by the existing comparison harness, with no HTML shell, user data, generated build, or Git reference. The regression pins the fixture's digest and compares every own property descriptor except the separately tested `detail` copy, including hidden timing/evidence metadata. When introducing the tracked fixture, all 523 comparator records were matched byte-for-byte against the previous full-source oracle.

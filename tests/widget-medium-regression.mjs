@@ -24,15 +24,12 @@ assert.match(widgetSource, /snapshot\.nextWave\.freshUntil\s*>=\s*snapshot\.next
   'the app-provided refresh boundary may precede the hard recommendation freshness deadline');
 assert.match(widgetSource, /snapshot\.nextWave\.freshUntil\s*<=\s*snapshot\.expiresAt/,
   'recommendation freshness must not outlive the local-day snapshot');
-assert.match(widgetSource, /snapshot\.nextWave\.freshUntil\s*>\s*now/,
-  'stale recommendations must fail closed without invalidating current small-widget progress');
+assert.match(widgetSource, /nextWave\.freshUntil\s*>\s*now/,
+  'only fresh recommendations can display current context');
 
 assert.match(widgetSource, /let nextWave:\s*SnapshotNextWave\?/,
   'timeline entries must distinguish a current recommendation from a stale or unavailable one');
-assert.match(widgetSource, /date:\s*snapshot\.nextWave\.freshUntil[\s\S]*?progress:\s*snapshot\.progress[\s\S]*?nextWave:\s*nil/,
-  'recommendation expiry must preserve valid same-day progress while failing the medium surface closed');
-assert.match(widgetSource, /snapshot\.nextRefreshAt,\s*snapshot\.nextWave\.freshUntil,\s*snapshot\.expiresAt/,
-  'timeline reload scheduling must consider app refresh, recommendation freshness, and local midnight');
+// Exact refresh and expiry transitions are exercised in widget-retention-native.swift.
 
 assert.match(widgetSource, /@Environment\(\\\.widgetFamily\)/);
 assert.match(widgetSource, /case \.systemMedium:/);
@@ -54,7 +51,7 @@ assert.match(widgetSource, /Text\(nextWave\.action\)/,
 
 const nextWaveView = widgetSource.slice(
   widgetSource.indexOf('private func nextWaveView'),
-  widgetSource.indexOf('private var nextWaveUnavailableView'),
+  widgetSource.indexOf('private func progressView'),
 );
 assert.match(nextWaveView,
   /VStack\(alignment:\s*\.leading,\s*spacing:\s*0\)[\s\S]*?Spacer\(minLength:\s*4\)[\s\S]*?HStack\(alignment:\s*\.top,[\s\S]*?Text\(nextWave\.icon\)[\s\S]*?VStack\(alignment:\s*\.leading,\s*spacing:\s*0\)[\s\S]*?Text\(nextWave\.eyebrow\)[\s\S]*?Text\(nextWave\.title\)[\s\S]*?Text\(nextWave\.detail\)[\s\S]*?Text\(nextWave\.action\)[\s\S]*?Spacer\(minLength:\s*4\)/,
@@ -87,7 +84,7 @@ assert.match(titleBlock, /\.lineLimit\(1\)[\s\S]*?\.truncationMode\(\.tail\)/,
 assert.doesNotMatch(titleBlock, /minimumScaleFactor/,
   'medium habit titles must truncate instead of silently shrinking');
 assert.doesNotMatch(nextWaveView, /nextWave\.state\s*==|switch\s+nextWave\.state/,
-  'Quiet Moment must use the same medium-card layout as every app-authored Next Wave state');
+  'fresh and retained habits must share the medium-card layout');
 assert.match(nextWaveView,
   /HStack\(alignment:\s*\.firstTextBaseline,\s*spacing:\s*7\)[\s\S]*?Text\(nextWave\.title\)[\s\S]*?Text\("·"\)[\s\S]*?Text\(nextWave\.targetLabel\)[\s\S]*?\.font\(\.system\(size:\s*13,\s*weight:\s*\.semibold\)\)/,
   'the title row must mirror the in-app card with a middle dot and a larger semibold target');
@@ -100,17 +97,8 @@ assert.match(nextWaveView,
   'View habit must finish the stack at the in-app card’s height and spacing');
 assert.match(widgetSource, /nextWaveView\(nextWave\)[\s\S]*?\.privacySensitive\(\)/,
   'recommendation content must be privacy-sensitive');
-assert.match(widgetSource, /Open the app for an updated suggestion\./,
-  'a stale or unavailable recommendation must render an honest recovery message');
-const unavailableView = widgetSource.slice(
-  widgetSource.indexOf('private var nextWaveUnavailableView'),
-  widgetSource.indexOf('private func progressView'),
-);
-assert.match(unavailableView,
-  /VStack\(alignment:\s*\.leading,\s*spacing:\s*0\)[\s\S]*?Spacer\(minLength:\s*4\)[\s\S]*?HStack\(alignment:\s*\.top,\s*spacing:\s*14\)[\s\S]*?Image\(systemName:\s*"arrow\.up\.forward\.app"\)[\s\S]*?\.frame\(width:\s*44,\s*height:\s*44\)[\s\S]*?RoundedRectangle\(cornerRadius:\s*13,\s*style:\s*\.continuous\)[\s\S]*?VStack\(alignment:\s*\.leading,\s*spacing:\s*0\)[\s\S]*?Text\("Open Wavelength"\)[\s\S]*?\.font\(\.headline\)[\s\S]*?Text\("Open the app for an updated suggestion\."\)[\s\S]*?\.font\(\.caption\)[\s\S]*?Spacer\(minLength:\s*4\)/,
-  'recovery must use the approved accurate copy while mirroring the Next Wave tile-and-content composition');
-assert.doesNotMatch(unavailableView, /\.font\(\.title2\)/,
-  'the recovery icon must live inside the shared 44-point tile rather than act as a standalone title icon');
+assert.match(widgetSource, /if nextWave\.action == "View habit"/,
+  'only the real habit affordance may be rendered');
 assert.match(widgetSource, /case \.fullColor:/);
 assert.match(widgetSource, /case \.accented:/);
 assert.match(widgetSource, /case \.vibrant:/);
@@ -119,7 +107,7 @@ assert.match(widgetSource, /\.containerBackground\(for:\s*\.widget\)/);
 assert.doesNotMatch(widgetSource, /\bButton\s*\(|\bToggle\s*\(|AppIntent/,
   'Phase 3 remains read-only');
 
-assert.match(readme, /`systemMedium`[^\n]*Next Wave/i,
+assert.match(readme, /`systemMedium`[^\n]*Next Up/i,
   'README must identify the implemented medium Next Wave surface');
 assert.match(architecture, /Implemented `systemMedium` widget/,
   'architecture reference must document the implemented medium surface');

@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=fs.readFileSync(path.join(process.env.WAVELENGTH_REPO||process.cwd(),'index.html'),'utf8');
+const start=html.indexOf('function revealActiveCategoryTab()');
+const end=html.indexOf('function renderCategoryTabs()',start);
+assert.ok(start>=0&&end>start,'Actual production category reveal helper exists');
+let moving=true;
+const tab={getBoundingClientRect:()=>({left:25,right:110})};
+const rail={scrollLeft:100,clientLeft:0,clientWidth:390,querySelector:()=>tab,getBoundingClientRect:()=>({left:0,right:390}),scrollTo(options){assert.equal(options.top,undefined);if(options.behavior==='instant'&&options.left===this.scrollLeft)moving=false;},scrollBy(options){assert.equal(options.top,undefined);if(options.behavior==='instant'&&options.left===0)moving=false;}};
+const context={document:{getElementById:id=>id==='categoryTabRail'?rail:null},getComputedStyle:()=>({paddingLeft:'0px',paddingRight:'0px'}),window:{matchMedia:()=>({matches:false})}};
+vm.createContext(context);vm.runInContext(html.slice(start,end),context);vm.runInContext('revealActiveCategoryTab()',context);
+assert.equal(moving,false,'Selecting an already-visible pill must cancel the prior horizontal animation, not let it carry the selection away');
+assert.equal(rail.scrollLeft,100,'An already-visible selected pill must not be displaced');
+console.log('PASS actual reveal helper cancels stale in-flight motion without displacing visible selection');

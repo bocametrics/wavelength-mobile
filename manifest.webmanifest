@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Wavelength — Daily Health Compass",
-  "short_name": "Wavelength",
-  "description": "A daily health compass and habit tracker.",
+  "name": "Favorable — Habits that adapt",
+  "short_name": "Favorable",
+  "description": "Habits that adapt.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

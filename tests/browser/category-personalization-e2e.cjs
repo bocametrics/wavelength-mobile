@@ -80,7 +80,7 @@ const SHOT_DIR = process.env.WAVELENGTH_SHOT_DIR || 'C:\\Temp';
     assert.equal(categories.header.position, 'sticky');
     assert.notEqual(categories.header.paddingTop, '0px');
     assert.equal(categories.nameSize, '16px');
-    assert.equal(categories.dock, 'none');
+    assert.equal(categories.dock, 'grid', 'management browsing exposes the primary dock');
     assert.ok(categories.width.document <= categories.width.viewport, JSON.stringify(categories.width));
     const mobileScrollStyles = await page.evaluate(() => ({
       htmlScrollbar:getComputedStyle(document.documentElement).scrollbarWidth,
@@ -230,18 +230,22 @@ const SHOT_DIR = process.env.WAVELENGTH_SHOT_DIR || 'C:\\Temp';
     };
     page.on('dialog', dismissBrowserBack);
     await page.evaluate(() => history.back());
-    await new Promise(resolve => setTimeout(resolve, 500));
+    await page.waitForSelector('#habitDiscardDialog[open]');
     page.off('dialog', dismissBrowserBack);
-    assert.equal(browserBackPrompts, 1, 'declining browser Back prompts exactly once');
+    assert.equal(browserBackPrompts, 0, 'dirty habit Back uses no ambiguous browser confirmation');
+    assert.equal(await page.$$eval('#habitDiscardDialog[open]', nodes => nodes.length), 1, 'exactly one accessible leave dialog opens');
+    await page.click('#habitDiscardKeep');
     assert.equal(await page.$eval('#habitEditorView', view => !view.hidden), true,
-      'declining browser Back keeps the dirty editor open');
-    page.once('dialog', dialog => dialog.dismiss());
+      'Keep editing keeps the dirty editor open');
     await page.click('#habitEditorBack');
+    await page.waitForSelector('#habitDiscardDialog[open]');
+    await page.click('#habitDiscardKeep');
     await page.waitForFunction(() => !document.getElementById('habitEditorView').hidden);
     assert.equal(await page.$eval('#habitEditorBody .eh-category', select => select.value), recoveryId,
       'Keep editing preserves the unsaved category move');
-    page.once('dialog', dialog => dialog.accept());
     await page.click('#habitEditorBack');
+    await page.waitForSelector('#habitDiscardDialog[open]');
+    await page.click('#habitDiscardConfirm');
     await page.waitForFunction(() => !document.getElementById('manageCategoryView').hidden);
     assert.ok(await page.$('#manageCategoryList [data-habit-id="affirm"]'), 'Discard keeps the habit in its prior category');
     await page.click('#manageCategoryList [data-habit-id="affirm"] .manage-habit-row-button');

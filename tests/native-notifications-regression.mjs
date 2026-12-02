@@ -74,9 +74,15 @@ for (const [label, htmlPath] of builds) {
   const requests = getNextWaveNotificationRequests(settings, habits, {}, {}, now, 14);
   assert.equal(requests.length, 14, `${label}: the native bridge receives a bounded two-week horizon`);
   assert.equal(requests[0].id, 120260830, `${label}: notification IDs are deterministic 32-bit date identifiers`);
-  assert.equal(requests[0].title, 'Your next wave is ready');
-  assert.equal(requests[0].body, 'Open Wavelength for one useful next step.');
-  assert.equal(requests[0].schedule.at.getTime(), new Date(2026, 7, 30, 9, 0, 0, 0).getTime());
+  assert.equal(requests[0].title, 'Your Next Up suggestion is ready');
+  assert.equal(requests[0].body, 'Open Favorable for one useful next step.');
+  assert.deepEqual(plain(requests[0].schedule), { on:{ year:2026, month:8, day:30, hour:9, minute:0, second:0 }, repeats:false });
+  for (const request of requests) {
+    assert.equal(request.schedule.repeats, false);
+    for (const key of ['at', 'every', 'timezone']) assert.equal(Object.hasOwn(request.schedule, key), false);
+    assert.deepEqual(Object.keys(request.schedule.on).sort(), ['day','hour','minute','month','second','year']);
+    assert.equal(Object.hasOwn(request.schedule.on, 'timezone'), false);
+  }
   assert.deepEqual(plain(requests[0].extra), { route:'home' }, `${label}: tapping a reminder carries only a local Home route`);
 
   const afterReminder = getNextWaveNotificationRequests(settings, habits, {}, {}, new Date(2026, 7, 30, 10), 14);

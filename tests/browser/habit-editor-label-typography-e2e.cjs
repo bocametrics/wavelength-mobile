@@ -29,7 +29,7 @@ async function inspect(name){
 }
 async function shot(name){await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>[...document.querySelectorAll('.management-view:not([hidden])')].every(n=>getComputedStyle(n).opacity==='1'&&n.getAnimations().every(a=>a.playState==='finished')));const file=path.join(out,`${theme}-${name}.png`);await page.screenshot({path:file,fullPage:true});evidence.screenshots.push({file,sha256:sha(fs.readFileSync(file))});}
 (async()=>{try{
- profile=fs.mkdtempSync(path.join(process.env.TEMP||'/home/ai_agent/.hermes/cache/scratch','wl-type-'));
+ profile=fs.mkdtempSync(path.join(process.env.TEMP||require('node:os').tmpdir(),'wl-type-'));
  browser=await puppeteer.launch({executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',headless:true,userDataDir:profile,defaultViewport:{width:390,height:844},args:['--no-sandbox','--disable-gpu','--no-first-run']});
  page=await browser.newPage();page.on('pageerror',e=>evidence.errors.push(String(e)));const response=await page.goto(origin+'/?label-typography='+theme,{waitUntil:'networkidle0'});evidence.sourceHash=sha(await response.buffer());
  await page.evaluate(theme=>{localStorage.clear();localStorage.setItem('wavelength_theme',theme);},theme);await page.reload({waitUntil:'networkidle0'});

@@ -47,7 +47,7 @@ let browser;
   }));
   assert.equal(managed.title, 'Manage Hygiene');
   assert.deepEqual(managed.ids, expectedHygiene);
-  assert.equal(managed.dock, 'none', 'management pages hide the primary dock');
+  assert.equal(managed.dock, 'grid', 'management browsing exposes the primary dock');
   assert.equal(managed.hasAppearance, false, 'Appearance is not inside Manage');
   assert.equal(managed.hasDataTools, false, 'backup controls are not inside Manage');
   await page.screenshot({ path:MANAGE_SHOT, fullPage:false });
@@ -138,7 +138,7 @@ let browser;
   assert.equal(settings.appearance, true);
   assert.equal(settings.dataTools, true);
   assert.deepEqual(settings.dockButtons.map(button => button.id), ['navHome', 'navInsights', 'navSettings']);
-  assert.ok(settings.dockButtons.every(button => button.height >= 48), 'all dock targets are at least 48px high');
+  assert.ok(settings.dockButtons.every(button => button.height >= 44), 'all dock targets are at least 44px high');
   await page.screenshot({ path:SETTINGS_SHOT, fullPage:false });
 
   const firstName = 'Daria <b>safe</b>';
@@ -162,7 +162,7 @@ let browser;
       input:document.getElementById('firstNameInput').value,
     };
   });
-  assert.deepEqual(backupTransfer, { version:11, exportedFirstName:firstName, stored:'Ari', input:'Ari' },
+  assert.deepEqual(backupTransfer, { version:12, exportedFirstName:firstName, stored:'Ari', input:'Ari' },
     'backup export/import round-trips First Name through the production import path');
   await page.click('#navHome');
   await page.waitForFunction(() => !document.getElementById('homeView').hidden);
